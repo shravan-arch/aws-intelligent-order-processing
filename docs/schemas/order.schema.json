@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://orderflow.example.com/schemas/order.schema.json",
+  "title": "OrderFlow Canonical Order",
+  "description": "Canonical order payload shared between OrderFlow frontend, API layer, AWS Lambda handlers, and Step Functions workflow.",
+  "type": "object",
+  "required": ["orderId", "customerId", "items"],
+  "additionalProperties": false,
+  "properties": {
+    "orderId": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Unique order identifier (e.g., ORD-1043)."
+    },
+    "customerId": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Unique customer identifier (e.g., CUST-001)."
+    },
+    "customerName": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional display name of the customer."
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Non-empty list of ordered line items.",
+      "items": {
+        "type": "object",
+        "required": ["productId", "quantity"],
+        "additionalProperties": false,
+        "properties": {
+          "productId": {
+            "type": "string",
+            "enum": [
+              "LAPTOP001",
+              "MOUSE001",
+              "KEYBOARD001",
+              "MONITOR001",
+              "HEADPHONE001"
+            ],
+            "description": "Catalog product SKU identifier."
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Positive integer quantity requested."
+          }
+        }
+      }
+    },
+    "totalAmount": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "Authoritative order total in INR computed server-side from catalog prices. Client-supplied values are validated for type safety and overridden by catalog pricing."
+    },
+    "currency": {
+      "type": "string",
+      "const": "INR",
+      "default": "INR"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "PENDING",
+        "VALIDATED",
+        "PROCESSING",
+        "COMPLETED",
+        "REJECTED",
+        "OUT_OF_STOCK",
+        "PAYMENT_REJECTED",
+        "FAILED"
+      ]
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO-8601 UTC timestamp of order creation."
+    }
+  }
+}
