@@ -30,35 +30,37 @@ LOGGER = logging.getLogger(__name__)
 
 def lambda_handler(event, context, repository=None, workflow_client=None):
     """
-    Validate an incoming order, enforce idempotency, and start the Step Functions Saga.
+    Authenticate caller, validate incoming order, enforce idempotency, and start Saga.
     """
-    body, parse_error = parse_json_body(event)
-    if parse_error:
-        return json_response(400, {"error": parse_error})
-
-    # Reuse validate_order directly so validation & catalog pricing live in one place
-    validation = validate_order.lambda_handler(body, context)
-    if validation.get("status") != "VALIDATED":
-        error_payload = {"error": validation.get("reason", "Order validation failed")}
-        if "missingFields" in validation:
-            error_payload["missingFields"] = validation["missingFields"]
-        return json_response(400, error_payload)
-
-    order_id = validation["orderId"]
-    request_hash = compute_request_hash(
-        {
-            "orderId": order_id,
-            "customerId": validation["customerId"],
-            "items": validation["items"],
-            "totalAmount": validation["totalAmount"],
-            "currency": validation["currency"],
-        }
-    )
-
+    order_id = None
     try:
         repo = repository if repository is not None else get_repository()
         auth_ctx = resolve_auth_context(event, repository=repo)
         owner_id = auth_ctx["userId"]
+
+        body, parse_error = parse_json_body(event)
+        if parse_error:
+            return json_response(400, {"error": parse_error})
+
+        # Reuse validate_order directly so validation & catalog pricing live in one place
+        validation = validate_order.lambda_handler(body, context)
+        if validation.get("status") != "VALIDATED":
+            error_payload = {"error": validation.get("reason", "Order validation failed")}
+            if "missingFields" in validation:
+                error_payload["missingFields"] = validation["missingFields"]
+            return json_response(400, error_payload)
+
+        order_id = validation["orderId"]
+        request_hash = compute_request_hash(
+            {
+                "orderId": order_id,
+                "customerId": validation["customerId"],
+                "items": validation["items"],
+                "totalAmount": validation["totalAmount"],
+                "currency": validation["currency"],
+            }
+        )
+
         existing = repo.get_order(order_id)
         if existing is not None:
             if existing.get("ownerId", "workspace-default") != owner_id:

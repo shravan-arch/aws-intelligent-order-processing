@@ -280,6 +280,12 @@ Resources:
       LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-api-get-orders-${EnvironmentName}'
       RetentionInDays: !Ref LogRetentionDays
 
+  LocalTokenAuthorizerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-api-authorizer-${EnvironmentName}'
+      RetentionInDays: !Ref LogRetentionDays
+
   # ============================================================================
   # Saga Workflow Lambda Functions
   # ============================================================================
@@ -467,10 +473,36 @@ Resources:
   # ============================================================================
   # API Gateway HTTP API & Route Handlers
   # ============================================================================
+  LocalTokenAuthorizerFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: LocalTokenAuthorizerLogGroup
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-api-authorizer-${EnvironmentName}'
+      Handler: authorizer.lambda_handler
+      Description: HTTP API v2.0 Lambda Authorizer validating local Bearer session tokens.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt AppDataTable.Arn
+
   OrderFlowHttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
       StageName: !Ref EnvironmentName
+      Auth:
+        DefaultAuthorizer: LocalTokenAuthorizer
+        Authorizers:
+          LocalTokenAuthorizer:
+            FunctionArn: !GetAtt LocalTokenAuthorizerFunction.Arn
+            AuthorizerPayloadFormatVersion: '2.0'
+            EnableSimpleResponses: true
+            EnableFunctionDefaultPermissions: true
+            Identity:
+              Headers:
+                - Authorization
+              ReauthorizeEvery: 0
       AccessLogSettings:
         DestinationArn: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${HttpApiAccessLogGroup}'
         Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","requestTime":"$context.requestTime","httpMethod":"$context.httpMethod","routeKey":"$context.routeKey","status":"$context.status","responseLength":"$context.responseLength","integrationError":"$context.integrationErrorMessage"}'
@@ -654,12 +686,16 @@ Resources:
             ApiId: !Ref OrderFlowHttpApi
             Path: /auth/register
             Method: POST
+            Auth:
+              Authorizer: NONE
         AuthLoginRoute:
           Type: HttpApi
           Properties:
             ApiId: !Ref OrderFlowHttpApi
             Path: /auth/login
             Method: POST
+            Auth:
+              Authorizer: NONE
         AuthLogoutRoute:
           Type: HttpApi
           Properties:
@@ -849,3 +885,6 @@ Outputs:
   AccountApiFunctionArn:
     Description: ARN of the Profile & Settings API Lambda function.
     Value: !GetAtt AccountApiFunction.Arn
+  LocalTokenAuthorizerFunctionArn:
+    Description: ARN of the HTTP API Lambda Authorizer function.
+    Value: !GetAtt LocalTokenAuthorizerFunction.Arn

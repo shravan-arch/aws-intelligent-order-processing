@@ -20,6 +20,7 @@ for path_entry in (str(LAMBDA_DIR), str(SCRIPTS_DIR), str(TESTS_DIR)):
 
 import api_auth
 import api_create_order
+import authorizer
 import check_inventory
 import create_order
 import process_payment
@@ -310,8 +311,19 @@ class AwsReadinessTests(unittest.TestCase):
 
         # Every Lambda function has a corresponding AWS::Logs::LogGroup
         log_groups = re.findall(r"([A-Za-z0-9]+LogGroup):\s*\n\s*Type: AWS::Logs::LogGroup", raw)
-        # 14 Lambda log groups + StateMachineLogGroup + HttpApiAccessLogGroup = 16
-        self.assertEqual(len(log_groups), 16)
+        # 14 API/Saga Lambda log groups + Authorizer + StateMachineLogGroup + HttpApiAccessLogGroup = 17
+        self.assertEqual(len(log_groups), 17)
+
+        # HTTP API Lambda Authorizer schema & route exceptions
+        self.assertIn("DefaultAuthorizer: LocalTokenAuthorizer", raw)
+        self.assertIn("AuthorizerPayloadFormatVersion: '2.0'", raw)
+        self.assertIn("EnableSimpleResponses: true", raw)
+        self.assertIn("EnableFunctionDefaultPermissions: true", raw)
+        self.assertIn("ReauthorizeEvery: 0", raw)
+        self.assertIn("LocalTokenAuthorizerFunctionArn:", raw)
+
+        # Only POST /auth/register and POST /auth/login override Authorizer: NONE
+        self.assertEqual(len(re.findall(r"Authorizer:\s*NONE", raw)), 2)
 
         # All 8 API Function ARN outputs exist
         for out_key in [
@@ -322,6 +334,94 @@ class AwsReadinessTests(unittest.TestCase):
             "AccountApiFunctionArn:",
         ]:
             self.assertIn(out_key, raw)
+
+    def test_lambda_authorizer_local_mode_and_create_order_auth_precedence(self):
+        with patch.dict(
+            os.environ, {"ORDERFLOW_AUTH_MODE": "local", "ORDERFLOW_AUTH_REQUIRED": "true"}
+        ):
+            # Missing / invalid / malformed tokens fail closed
+            self.assertEqual(
+                authorizer.lambda_handler({"headers": {}}, None, repository=self.repo),
+                {"isAuthorized": False},
+            )
+            self.assertEqual(
+                authorizer.lambda_handler(
+                    {"headers": {"authorization": "Bearer invalid-token"}},
+                    None,
+                    repository=self.repo,
+                ),
+                {"isAuthorized": False},
+            )
+
+            # Register user -> authorizer succeeds and returns user context
+            reg = api_auth.lambda_handler(
+                {
+                    "rawPath": "/dev/auth/register",
+                    "requestContext": {"http": {"method": "POST"}},
+                    "body": json.dumps(
+                        {
+                            "name": "Auth Edge Tester",
+                            "email": "edge@orderflow.edu",
+                            "password": "EdgePassword1",
+                        }
+                    ),
+                },
+                None,
+                repository=self.repo,
+            )
+            self.assertEqual(reg["statusCode"], 201)
+            token = json.loads(reg["body"])["token"]
+            user_id = json.loads(reg["body"])["user"]["userId"]
+
+            auth_ok = authorizer.lambda_handler(
+                {"headers": {"Authorization": f"Bearer {token}"}},
+                None,
+                repository=self.repo,
+            )
+            self.assertTrue(auth_ok["isAuthorized"])
+            self.assertEqual(auth_ok["context"]["userId"], user_id)
+            self.assertEqual(auth_ok["context"]["authProvider"], "local")
+
+            # Unauthenticated POST /orders with malformed JSON must fail 401 BEFORE body validation (400)
+            unauth_bad_json = api_create_order.lambda_handler(
+                {"headers": {}, "body": "{malformed json"},
+                None,
+                repository=self.repo,
+                workflow_client=MagicMock(),
+            )
+            self.assertEqual(unauth_bad_json["statusCode"], 401)
+
+            # Repository error inside authorizer fails closed safely
+            broken_repo = MagicMock()
+            broken_repo.get_session_by_token.side_effect = repository.RepositoryError("ddb down")
+            self.assertEqual(
+                authorizer.lambda_handler(
+                    {"headers": {"Authorization": f"Bearer {token}"}},
+                    None,
+                    repository=broken_repo,
+                ),
+                {"isAuthorized": False},
+            )
+
+            # Logout revokes session -> authorizer immediately rejects token
+            logout_resp = api_auth.lambda_handler(
+                {
+                    "rawPath": "/dev/auth/logout",
+                    "requestContext": {"http": {"method": "POST"}},
+                    "headers": {"Authorization": f"Bearer {token}"},
+                },
+                None,
+                repository=self.repo,
+            )
+            self.assertEqual(logout_resp["statusCode"], 200)
+            self.assertEqual(
+                authorizer.lambda_handler(
+                    {"headers": {"Authorization": f"Bearer {token}"}},
+                    None,
+                    repository=self.repo,
+                ),
+                {"isAuthorized": False},
+            )
 
 
 if __name__ == "__main__":
