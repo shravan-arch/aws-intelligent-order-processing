@@ -60,7 +60,7 @@ def lambda_handler(event, context):
 
     authoritative_total = calculate_order_total(normalized_items)
 
-    return {
+    response = {
         "status": "VALIDATED",
         "orderId": order_id.strip(),
         "customerId": customer_id.strip(),
@@ -69,3 +69,6 @@ def lambda_handler(event, context):
         "currency": CURRENCY,
         "message": "Order validation successful",
     }
+    if is_non_empty_string(event.get("customerName")):
+        response["customerName"] = event["customerName"].strip()
+    return response

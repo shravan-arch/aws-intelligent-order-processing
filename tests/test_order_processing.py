@@ -1,6 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import sys
 import unittest
 
 
@@ -9,18 +10,14 @@ LAMBDA_DIR = ROOT / "backend" / "lambda"
 DOCS_SCHEMAS_DIR = ROOT / "docs" / "schemas"
 SAMPLE_ORDER_PATH = ROOT / "tests" / "sample-orders.json"
 
+if str(LAMBDA_DIR) not in sys.path:
+    sys.path.insert(0, str(LAMBDA_DIR))
 
-def load_module(path, module_name):
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-validate_order_mod = load_module(LAMBDA_DIR / "validate_order.py", "validate_order")
-check_inventory_mod = load_module(LAMBDA_DIR / "check_inventory.py", "check_inventory")
-process_payment_mod = load_module(LAMBDA_DIR / "process_payment.py", "process_payment")
-catalog_mod = load_module(LAMBDA_DIR / "shared" / "catalog.py", "catalog")
+from shared import catalog as catalog_mod
+from shared import repository_factory as repo_factory_mod
+import validate_order as validate_order_mod
+import check_inventory as check_inventory_mod
+import process_payment as process_payment_mod
 
 validate_order = validate_order_mod.lambda_handler
 check_inventory = check_inventory_mod.lambda_handler
@@ -30,6 +27,7 @@ process_payment = process_payment_mod.lambda_handler
 class OrderProcessingTests(unittest.TestCase):
 
     def setUp(self):
+        repo_factory_mod.reset_local_repository()
         self.order = {
             "orderId": "ORD001",
             "customerId": "CUST001",
@@ -47,11 +45,13 @@ class OrderProcessingTests(unittest.TestCase):
 
         inventory = check_inventory(validation, None)
         self.assertEqual(inventory["status"], "AVAILABLE")
+        self.assertEqual(inventory["reservationStatus"], "RESERVED")
 
         payment = process_payment(validation, None)
         self.assertEqual(payment["status"], "PAYMENT_SUCCESS")
         self.assertEqual(payment["amount"], 68600)
-        self.assertEqual(payment["transactionId"], "TXN-ORD001")
+        self.assertTrue(payment["transactionId"].startswith("TXN-"))
+        self.assertTrue(payment["simulated"])
 
     def test_sample_order_fixture_succeeds(self):
         sample_order = json.loads(SAMPLE_ORDER_PATH.read_text(encoding="utf-8"))

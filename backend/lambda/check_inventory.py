@@ -1,8 +1,9 @@
 """
-Inventory checking function for the order processing system.
+Inventory checking and atomic reservation AWS Lambda handler for OrderFlow.
 
-This version uses simulated inventory data from the shared catalog.
-It will later be backed by DynamoDB atomic conditional updates.
+When `orderId` is present in the event payload, performs an atomic, idempotent
+inventory reservation via the configured OrderFlowRepository. When invoked
+without `orderId`, performs a read-only stock availability check.
 """
 
 from pathlib import Path
@@ -13,15 +14,18 @@ if _LAMBDA_DIR not in sys.path:
     sys.path.insert(0, _LAMBDA_DIR)
 
 from shared.catalog import INVENTORY
+from shared.repository import IdempotencyConflictError, InsufficientStockError
+from shared.repository_factory import get_repository
 from shared.validation import (
     aggregate_item_quantities,
+    is_non_empty_string,
     normalize_and_validate_items,
 )
 
 
 def lambda_handler(event, context):
     """
-    Check whether all requested products are available, aggregating duplicate SKUs.
+    Check or atomically reserve inventory after aggregating duplicate SKUs.
     """
     if not isinstance(event, dict):
         return {
@@ -44,31 +48,50 @@ def lambda_handler(event, context):
         }
 
     aggregated_quantities = aggregate_item_quantities(normalized_items)
+    repo = get_repository()
+    order_id = event.get("orderId")
 
-    checked_items = []
-    unavailable_items = []
+    if is_non_empty_string(order_id):
+        clean_order_id = order_id.strip()
+        try:
+            reservation = repo.reserve_inventory(clean_order_id, aggregated_quantities)
+            return {
+                "status": "AVAILABLE",
+                "reservationStatus": reservation["outcome"],
+                "orderId": clean_order_id,
+                "checkedItems": reservation["checkedItems"],
+                "idempotentReplay": reservation["outcome"] == "ALREADY_RESERVED",
+                "storageBackend": repo.backend_name,
+                "message": "All requested products are available",
+            }
+        except InsufficientStockError as exc:
+            return {
+                "status": "OUT_OF_STOCK",
+                "orderId": clean_order_id,
+                "unavailableItems": exc.unavailable_items,
+                "checkedItems": exc.checked_items,
+                "storageBackend": repo.backend_name,
+            }
+        except IdempotencyConflictError as exc:
+            return {
+                "status": "REJECTED",
+                "orderId": clean_order_id,
+                "reason": str(exc),
+                "storageBackend": repo.backend_name,
+            }
 
-    for product_id, total_quantity in aggregated_quantities.items():
-        available_quantity = INVENTORY.get(product_id, 0)
-
-        checked_items.append({
-            "productId": product_id,
-            "requestedQuantity": total_quantity,
-            "availableQuantity": available_quantity,
-        })
-
-        if total_quantity > available_quantity:
-            unavailable_items.append(product_id)
-
-    if unavailable_items:
+    availability = repo.check_availability(aggregated_quantities)
+    if not availability["available"]:
         return {
             "status": "OUT_OF_STOCK",
-            "unavailableItems": unavailable_items,
-            "checkedItems": checked_items,
+            "unavailableItems": availability["unavailableItems"],
+            "checkedItems": availability["checkedItems"],
+            "storageBackend": repo.backend_name,
         }
 
     return {
         "status": "AVAILABLE",
-        "checkedItems": checked_items,
+        "checkedItems": availability["checkedItems"],
+        "storageBackend": repo.backend_name,
         "message": "All requested products are available",
     }

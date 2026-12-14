@@ -1,19 +1,25 @@
-
 {
-  "Comment": "Intelligent Order Processing Workflow with Error Handling",
+  "Comment": "OrderFlow Intelligent Order Processing Saga Workflow with Persistence, Idempotency, Retries, and Compensation",
   "StartAt": "ValidateOrder",
+  "TimeoutSeconds": 300,
   "States": {
     "ValidateOrder": {
       "Type": "Task",
       "Resource": "arn:aws:states:::lambda:invoke",
+      "TimeoutSeconds": 15,
       "Parameters": {
-        "FunctionName": "VALIDATE_ORDER_LAMBDA_ARN",
+        "FunctionName": "${ValidateOrderLambdaArn}",
         "Payload.$": "$"
       },
       "ResultPath": "$.validation",
       "Retry": [
         {
-          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
           "BackoffRate": 2
@@ -34,22 +40,28 @@
         {
           "Variable": "$.validation.Payload.status",
           "StringEquals": "VALIDATED",
-          "Next": "CheckInventory"
+          "Next": "CreateOrder"
         }
       ],
       "Default": "OrderRejected"
     },
-    "CheckInventory": {
+    "CreateOrder": {
       "Type": "Task",
       "Resource": "arn:aws:states:::lambda:invoke",
+      "TimeoutSeconds": 15,
       "Parameters": {
-        "FunctionName": "CHECK_INVENTORY_LAMBDA_ARN",
+        "FunctionName": "${CreateOrderLambdaArn}",
         "Payload.$": "$.validation.Payload"
       },
-      "ResultPath": "$.inventory",
+      "ResultPath": "$.orderCreation",
       "Retry": [
         {
-          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
           "BackoffRate": 2
@@ -60,6 +72,53 @@
           "ErrorEquals": ["States.ALL"],
           "ResultPath": "$.error",
           "Next": "WorkflowTechnicalFailure"
+        }
+      ],
+      "Next": "CheckOrderCreated"
+    },
+    "CheckOrderCreated": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.orderCreation.Payload.status",
+          "StringEquals": "CREATED",
+          "Next": "ReserveInventory"
+        },
+        {
+          "Variable": "$.orderCreation.Payload.status",
+          "StringEquals": "DUPLICATE_ORDER",
+          "Next": "DuplicateOrderRejected"
+        }
+      ],
+      "Default": "OrderConflictRejected"
+    },
+    "ReserveInventory": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "TimeoutSeconds": 15,
+      "Parameters": {
+        "FunctionName": "${CheckInventoryLambdaArn}",
+        "Payload.$": "$.validation.Payload"
+      },
+      "ResultPath": "$.inventory",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "PersistTechnicalFailure"
         }
       ],
       "Next": "CheckInventoryResult"
@@ -71,21 +130,32 @@
           "Variable": "$.inventory.Payload.status",
           "StringEquals": "AVAILABLE",
           "Next": "ProcessPayment"
+        },
+        {
+          "Variable": "$.inventory.Payload.status",
+          "StringEquals": "OUT_OF_STOCK",
+          "Next": "PersistOutOfStockStatus"
         }
       ],
-      "Default": "OrderRejected"
+      "Default": "PersistRejectedStatus"
     },
     "ProcessPayment": {
       "Type": "Task",
       "Resource": "arn:aws:states:::lambda:invoke",
+      "TimeoutSeconds": 20,
       "Parameters": {
-        "FunctionName": "PROCESS_PAYMENT_LAMBDA_ARN",
+        "FunctionName": "${ProcessPaymentLambdaArn}",
         "Payload.$": "$.validation.Payload"
       },
       "ResultPath": "$.payment",
       "Retry": [
         {
-          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
           "BackoffRate": 2
@@ -95,7 +165,7 @@
         {
           "ErrorEquals": ["States.ALL"],
           "ResultPath": "$.error",
-          "Next": "WorkflowTechnicalFailure"
+          "Next": "CompensateInventoryOnTechnicalFailure"
         }
       ],
       "Next": "CheckPayment"
@@ -106,10 +176,258 @@
         {
           "Variable": "$.payment.Payload.status",
           "StringEquals": "PAYMENT_SUCCESS",
-          "Next": "OrderConfirmed"
+          "Next": "CompleteOrder"
         }
       ],
-      "Default": "PaymentFailed"
+      "Default": "ReleaseInventoryOnPaymentFailure"
+    },
+    "CompleteOrder": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "TimeoutSeconds": 15,
+      "Parameters": {
+        "FunctionName": "${UpdateOrderStatusLambdaArn}",
+        "Payload": {
+          "orderId.$": "$.validation.Payload.orderId",
+          "status": "COMPLETED",
+          "message": "Order processed and confirmed",
+          "details.$": "$.payment.Payload"
+        }
+      },
+      "ResultPath": "$.orderCompletion",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "PersistTechnicalFailure"
+        }
+      ],
+      "Next": "OrderConfirmed"
+    },
+    "ReleaseInventoryOnPaymentFailure": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "TimeoutSeconds": 15,
+      "Parameters": {
+        "FunctionName": "${ReleaseInventoryLambdaArn}",
+        "Payload": {
+          "orderId.$": "$.validation.Payload.orderId",
+          "reason": "PAYMENT_REJECTED"
+        }
+      },
+      "ResultPath": "$.compensation",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "PersistTechnicalFailure"
+        }
+      ],
+      "Next": "PersistPaymentFailedStatus"
+    },
+    "PersistPaymentFailedStatus": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "TimeoutSeconds": 15,
+      "Parameters": {
+        "FunctionName": "${UpdateOrderStatusLambdaArn}",
+        "Payload": {
+          "orderId.$": "$.validation.Payload.orderId",
+          "status": "PAYMENT_REJECTED",
+          "message": "Payment authorization failed and inventory was released",
+          "details.$": "$.payment.Payload"
+        }
+      },
+      "ResultPath": "$.statusUpdate",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "PaymentFailed"
+        }
+      ],
+      "Next": "PaymentFailed"
+    },
+    "PersistOutOfStockStatus": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "TimeoutSeconds": 15,
+      "Parameters": {
+        "FunctionName": "${UpdateOrderStatusLambdaArn}",
+        "Payload": {
+          "orderId.$": "$.validation.Payload.orderId",
+          "status": "OUT_OF_STOCK",
+          "message": "Insufficient inventory for requested items",
+          "details.$": "$.inventory.Payload"
+        }
+      },
+      "ResultPath": "$.statusUpdate",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "OrderRejected"
+        }
+      ],
+      "Next": "OrderRejected"
+    },
+    "PersistRejectedStatus": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "TimeoutSeconds": 15,
+      "Parameters": {
+        "FunctionName": "${UpdateOrderStatusLambdaArn}",
+        "Payload": {
+          "orderId.$": "$.validation.Payload.orderId",
+          "status": "REJECTED",
+          "message": "Order rejected during inventory verification",
+          "details.$": "$.inventory.Payload"
+        }
+      },
+      "ResultPath": "$.statusUpdate",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "OrderRejected"
+        }
+      ],
+      "Next": "OrderRejected"
+    },
+    "CompensateInventoryOnTechnicalFailure": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "TimeoutSeconds": 15,
+      "Parameters": {
+        "FunctionName": "${ReleaseInventoryLambdaArn}",
+        "Payload": {
+          "orderId.$": "$.validation.Payload.orderId",
+          "reason": "WORKFLOW_TECHNICAL_FAILURE"
+        }
+      },
+      "ResultPath": "$.compensation",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.compensationError",
+          "Next": "PersistTechnicalFailure"
+        }
+      ],
+      "Next": "PersistTechnicalFailure"
+    },
+    "PersistTechnicalFailure": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "TimeoutSeconds": 15,
+      "Parameters": {
+        "FunctionName": "${UpdateOrderStatusLambdaArn}",
+        "Payload": {
+          "orderId.$": "$.validation.Payload.orderId",
+          "status": "FAILED",
+          "message": "Workflow failed due to a technical error",
+          "details.$": "$.error"
+        }
+      },
+      "ResultPath": "$.statusUpdate",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.statusUpdateError",
+          "Next": "WorkflowTechnicalFailure"
+        }
+      ],
+      "Next": "WorkflowTechnicalFailure"
     },
     "OrderConfirmed": {
       "Type": "Succeed"
@@ -119,10 +437,20 @@
       "Error": "OrderRejected",
       "Cause": "Order validation or inventory check failed"
     },
+    "DuplicateOrderRejected": {
+      "Type": "Fail",
+      "Error": "DuplicateOrderRejected",
+      "Cause": "Order ID has already been processed (idempotency guard)"
+    },
+    "OrderConflictRejected": {
+      "Type": "Fail",
+      "Error": "OrderConflictRejected",
+      "Cause": "Order ID already exists with a conflicting payload"
+    },
     "PaymentFailed": {
       "Type": "Fail",
       "Error": "PaymentFailed",
-      "Cause": "Payment authorization was unsuccessful"
+      "Cause": "Payment authorization was unsuccessful and reserved inventory was released"
     },
     "WorkflowTechnicalFailure": {
       "Type": "Fail",
