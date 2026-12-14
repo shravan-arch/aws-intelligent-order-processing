@@ -1,6 +1,6 @@
 
 {
-  "Comment": "Intelligent Order Processing Workflow",
+  "Comment": "Intelligent Order Processing Workflow with Error Handling",
   "StartAt": "ValidateOrder",
   "States": {
     "ValidateOrder": {
@@ -11,6 +11,21 @@
         "Payload.$": "$"
       },
       "ResultPath": "$.validation",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "WorkflowTechnicalFailure"
+        }
+      ],
       "Next": "CheckValidation"
     },
     "CheckValidation": {
@@ -32,6 +47,21 @@
         "Payload.$": "$.validation.Payload"
       },
       "ResultPath": "$.inventory",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "WorkflowTechnicalFailure"
+        }
+      ],
       "Next": "CheckInventoryResult"
     },
     "CheckInventoryResult": {
@@ -53,6 +83,21 @@
         "Payload.$": "$.validation.Payload"
       },
       "ResultPath": "$.payment",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "WorkflowTechnicalFailure"
+        }
+      ],
       "Next": "CheckPayment"
     },
     "CheckPayment": {
@@ -78,7 +123,11 @@
       "Type": "Fail",
       "Error": "PaymentFailed",
       "Cause": "Payment authorization was unsuccessful"
+    },
+    "WorkflowTechnicalFailure": {
+      "Type": "Fail",
+      "Error": "WorkflowTechnicalFailure",
+      "Cause": "A technical error occurred during order processing"
     }
   }
 }
-
