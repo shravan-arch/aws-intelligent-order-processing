@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 import sys
 import tempfile
-import time
 import unittest
 
 
@@ -98,17 +97,13 @@ class LocalServerIntegrationTests(unittest.TestCase):
         self.assertEqual(post_status, 202)
         self.assertEqual(post_body["totalAmount"], 18000)
 
-        # Wait briefly for async local Saga completion
-        final_order = None
-        for _ in range(40):
-            get_status, _, get_body = _invoke_handler(
-                self.handler_cls, "GET", "/orders/ORD-HTTP-1"
-            )
-            self.assertEqual(get_status, 200)
-            final_order = get_body["order"]
-            if final_order["status"] == "COMPLETED":
-                break
-            time.sleep(0.03)
+        # Wait deterministically for async local Saga completion
+        self.workflow.wait_for_execution(post_body["executionArn"], timeout=5.0)
+        get_status, _, get_body = _invoke_handler(
+            self.handler_cls, "GET", "/orders/ORD-HTTP-1"
+        )
+        self.assertEqual(get_status, 200)
+        final_order = get_body["order"]
 
         self.assertIsNotNone(final_order)
         self.assertEqual(final_order["status"], "COMPLETED")

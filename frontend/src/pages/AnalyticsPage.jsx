@@ -8,6 +8,7 @@ import {
 
 export default function AnalyticsPage({
   orders,
+  error,
   hasMore,
   loadingMore,
   onLoadMore,
@@ -19,6 +20,14 @@ export default function AnalyticsPage({
 
   return (
     <div className="details-stack">
+      {error && (
+        <div className="banner-error">
+          <span>{error}</span>
+          <button type="button" className="text-button" onClick={onRefresh}>
+            <RefreshCw size={14} /> Retry
+          </button>
+        </div>
+      )}
       <section className="content-card">
         <div className="section-heading">
           <div>

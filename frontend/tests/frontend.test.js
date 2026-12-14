@@ -2,7 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { ApiError, createApiClient } from "../src/services/apiClient.js";
-import { validateOrderDraft } from "../src/schemas/orderSchema.js";
+import {
+  formatStatusLabel,
+  getStatusBadgeClass,
+  isOrderTerminal,
+  validateOrderDraft,
+} from "../src/schemas/orderSchema.js";
 import { startOrderPolling } from "../src/utils/orderPoller.js";
 import {
   computeDashboardMetrics,
@@ -287,4 +292,36 @@ test("Dashboard and analytics helpers compute real totals and handle empty state
   assert.equal(timeline.series.length, 2);
   assert.equal(timeline.series[0].orders, 1);
   assert.equal(timeline.series[1].orders, 2);
+});
+
+test("UI status badges, terminal states, and updated inventory checks reflect backend outcomes", () => {
+  // COMPLETED, PROCESSING, PAYMENT_REJECTED, OUT_OF_STOCK, FAILED presentation
+  assert.equal(formatStatusLabel("COMPLETED"), "Completed");
+  assert.equal(getStatusBadgeClass("COMPLETED"), "completed");
+  assert.equal(isOrderTerminal({ status: "COMPLETED", workflowStatus: "SUCCEEDED" }), true);
+
+  assert.equal(formatStatusLabel("PROCESSING"), "Processing");
+  assert.equal(getStatusBadgeClass("PROCESSING"), "processing");
+  assert.equal(isOrderTerminal({ status: "PROCESSING", workflowStatus: "RUNNING" }), false);
+
+  for (const failStatus of ["FAILED", "PAYMENT_REJECTED", "OUT_OF_STOCK", "REJECTED"]) {
+    assert.equal(getStatusBadgeClass(failStatus), "failed");
+    assert.equal(isOrderTerminal({ status: failStatus, workflowStatus: "FAILED" }), true);
+  }
+  assert.equal(formatStatusLabel("PAYMENT_REJECTED"), "Payment Rejected");
+  assert.equal(formatStatusLabel("OUT_OF_STOCK"), "Out of Stock");
+
+  // Updated inventory after stock depletion blocks overselling in UI validation
+  const depletedCatalog = [
+    { productId: "MONITOR001", name: "Monitor", unitPrice: 18000, availableStock: 0 },
+  ];
+  assert.match(
+    validateOrderDraft({
+      orderId: "ORD-OOS-UI",
+      customerId: "CUST-1",
+      items: [{ productId: "MONITOR001", quantity: 1 }],
+      products: depletedCatalog,
+    }),
+    /exceeds available stock \(0\)/
+  );
 });

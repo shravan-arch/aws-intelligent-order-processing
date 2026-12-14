@@ -29,7 +29,7 @@ LOGGER = logging.getLogger(__name__)
 
 
 def _safe_describe_workflow_status(execution_arn, workflow_client):
-    """Best-effort workflow status lookup; returns None if unavailable or failed."""
+    """Best-effort workflow status lookup; returns None if unavailable or unknown."""
     if not execution_arn:
         return None
     if workflow_client is None and not os.environ.get("STATE_MACHINE_ARN"):
@@ -37,7 +37,8 @@ def _safe_describe_workflow_status(execution_arn, workflow_client):
     try:
         sfn = resolve_workflow_client(workflow_client)
         info = sfn.describe_execution(execution_arn)
-        return info.get("status")
+        status = info.get("status")
+        return None if status in (None, "UNKNOWN") else status
     except WorkflowClientError:
         LOGGER.warning("Unable to describe execution %s", execution_arn)
         return None

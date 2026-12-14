@@ -97,21 +97,42 @@ def execute_local_asl_saga(asl_definition, initial_input, handler_registry):
             params = _resolve_parameters(state_def["Parameters"], state_data)
             handler = handler_registry[params["FunctionName"]]
             payload = params["Payload"]
-            try:
-                task_result = handler(payload, None)
-            except Exception as exc:  # noqa: BLE001
+
+            retry_rules = state_def.get("Retry", [])
+            max_attempts = 1
+            retryable_errors = set()
+            if retry_rules:
+                max_attempts = retry_rules[0].get("MaxAttempts", 0) + 1
+                retryable_errors = set(retry_rules[0].get("ErrorEquals", []))
+
+            attempt = 0
+            task_error = None
+            task_result = None
+            while attempt < max_attempts:
+                attempt += 1
+                try:
+                    task_result = handler(payload, None)
+                    task_error = None
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    task_error = exc
+                    err_name = getattr(exc, "error_name", type(exc).__name__)
+                    if err_name not in retryable_errors or attempt >= max_attempts:
+                        break
+
+            if task_error is not None:
                 caught = False
                 for catch_rule in state_def.get("Catch", []):
                     errs = set(catch_rule["ErrorEquals"])
-                    err_name = type(exc).__name__
+                    err_name = getattr(task_error, "error_name", type(task_error).__name__)
                     if "States.ALL" in errs or err_name in errs:
                         result_key = catch_rule["ResultPath"].replace("$.", "")
-                        state_data[result_key] = {"Error": err_name, "Cause": str(exc)}
+                        state_data[result_key] = {"Error": err_name, "Cause": str(task_error)}
                         current_name = catch_rule["Next"]
                         caught = True
                         break
                 if not caught:
-                    raise
+                    raise task_error
                 continue
 
             result_path = state_def.get("ResultPath", "$")
@@ -146,6 +167,7 @@ class LocalWorkflowRunner:
         self._async_delay_seconds = async_delay_seconds
         self._lock = threading.RLock()
         self._executions = {}
+        self._events = {}
 
     def start_execution(self, order_id, payload, request_hash):
         exec_name = build_execution_name(order_id, request_hash)
@@ -158,7 +180,9 @@ class LocalWorkflowRunner:
                     code="ExecutionAlreadyExists",
                     is_already_exists=True,
                 )
+            done_event = threading.Event()
             self._executions[execution_arn] = {"executionArn": execution_arn, "status": "RUNNING"}
+            self._events[execution_arn] = done_event
 
         def _run():
             try:
@@ -169,6 +193,7 @@ class LocalWorkflowRunner:
                 final_status = "FAILED"
             with self._lock:
                 self._executions[execution_arn]["status"] = final_status
+                self._events[execution_arn].set()
 
         if self._async_delay_seconds > 0:
             timer = threading.Timer(self._async_delay_seconds, _run)
@@ -178,6 +203,14 @@ class LocalWorkflowRunner:
             _run()
 
         return {"executionArn": execution_arn, "startDate": ""}
+
+    def wait_for_execution(self, execution_arn, timeout=5.0):
+        """Block deterministically until the given local execution completes."""
+        with self._lock:
+            done_event = self._events.get(execution_arn)
+        if done_event is not None:
+            done_event.wait(timeout=timeout)
+        return self.describe_execution(execution_arn)
 
     def describe_execution(self, execution_arn):
         with self._lock:

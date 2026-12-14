@@ -10,6 +10,7 @@ import OrderDetailsPage from "./pages/OrderDetailsPage";
 import WorkflowMonitorPage from "./pages/WorkflowMonitorPage";
 import AnalyticsPage from "./pages/AnalyticsPage";
 import { formatItemsSummary } from "./data/catalog";
+import { isOrderTerminal } from "./schemas/orderSchema";
 import { apiClient } from "./services/apiClient";
 import "./App.css";
 
@@ -145,14 +146,20 @@ function App() {
     };
   }, [statusFilter]);
 
-  const handleOrderUpdated = useCallback((updatedOrder) => {
-    if (!updatedOrder?.orderId) return;
-    setOrders((prev) => {
-      const exists = prev.some((o) => o.orderId === updatedOrder.orderId);
-      if (!exists) return [updatedOrder, ...prev];
-      return prev.map((o) => (o.orderId === updatedOrder.orderId ? updatedOrder : o));
-    });
-  }, []);
+  const handleOrderUpdated = useCallback(
+    (updatedOrder) => {
+      if (!updatedOrder?.orderId) return;
+      setOrders((prev) => {
+        const exists = prev.some((o) => o.orderId === updatedOrder.orderId);
+        if (!exists) return [updatedOrder, ...prev];
+        return prev.map((o) => (o.orderId === updatedOrder.orderId ? updatedOrder : o));
+      });
+      if (isOrderTerminal(updatedOrder)) {
+        loadProducts();
+      }
+    },
+    [loadProducts]
+  );
 
   const handleSubmitOrder = useCallback(
     async (payload, options) => {
@@ -273,6 +280,7 @@ function App() {
               element={
                 <AnalyticsPage
                   orders={orders}
+                  error={ordersError}
                   hasMore={Boolean(nextToken)}
                   loadingMore={loadingMore}
                   onLoadMore={loadMoreOrders}
