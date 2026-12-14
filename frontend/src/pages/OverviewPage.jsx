@@ -5,22 +5,67 @@ import {
   XCircle,
   ArrowUpRight,
   Activity,
+  RefreshCw,
 } from "lucide-react";
 import StatCard from "../components/StatCard";
 import OrdersChart from "../components/OrdersChart";
 import OrdersTable from "../components/OrdersTable";
-import { workflowOverviewStages } from "../data/mockData";
+import {
+  computeDashboardMetrics,
+  computeOrderTimeline,
+  computeStatusDistribution,
+} from "../utils/analytics";
 
-export default function OverviewPage({ orders, completed, failed, onViewAllOrders }) {
-  const processing = orders.filter((o) => o.status === "PROCESSING").length;
+export default function OverviewPage({
+  orders,
+  products,
+  loading,
+  error,
+  hasMore,
+  onRefresh,
+  onViewAllOrders,
+  onSelectOrder,
+}) {
+  const metrics = computeDashboardMetrics(orders);
+  const timeline = computeOrderTimeline(orders);
+  const distribution = computeStatusDistribution(orders);
 
   return (
     <>
+      {error && (
+        <div className="banner-error">
+          <span>{error}</span>
+          <button type="button" className="text-button" onClick={onRefresh}>
+            <RefreshCw size={14} /> Retry
+          </button>
+        </div>
+      )}
+
       <div className="stats-grid">
-        <StatCard title="Total Orders" value={orders.length} change="Sample dataset" icon={ShoppingCart} />
-        <StatCard title="Completed Orders" value={completed} change="Successful statuses" icon={CheckCircle2} />
-        <StatCard title="Processing" value={processing} change="Awaiting processing" icon={Clock3} />
-        <StatCard title="Failed Orders" value={failed} change="Requires attention" icon={XCircle} />
+        <StatCard
+          title="Total Orders"
+          value={metrics.totalOrders}
+          change={hasMore ? "Loaded page subset" : "Persisted orders"}
+          icon={ShoppingCart}
+        />
+        <StatCard
+          title="Completed Orders"
+          value={metrics.completedOrders}
+          change={`₹${metrics.completedOrderValue.toLocaleString("en-IN")} settled`}
+          icon={CheckCircle2}
+        />
+        <StatCard
+          title="Processing"
+          value={metrics.processingOrders}
+          change="Active workflows"
+          icon={Clock3}
+        />
+        <StatCard
+          title="Failed Orders"
+          value={metrics.failedOrders}
+          change="Rejected or compensated"
+          icon={XCircle}
+        />
       </div>
 
       <div className="dashboard-grid">
@@ -28,38 +73,52 @@ export default function OverviewPage({ orders, completed, failed, onViewAllOrder
           <div className="section-heading">
             <div>
               <h2>Order Activity</h2>
-              <p>Weekly order volume · Sample data</p>
+              <p>
+                {timeline.hasDatedOrders
+                  ? "Orders grouped by creation date (persisted data)"
+                  : "Awaiting persisted order data"}
+              </p>
             </div>
-            <span className="chart-period">Last 7 days</span>
+            <span className="chart-period">
+              Total ₹{metrics.totalOrderValue.toLocaleString("en-IN")}
+            </span>
           </div>
           <div className="chart-container">
-            <OrdersChart />
+            <OrdersChart data={timeline.series} />
           </div>
         </section>
 
         <section className="content-card workflow-card">
           <div className="section-heading">
             <div>
-              <h2>Workflow Status</h2>
-              <p>Processing pipeline overview</p>
+              <h2>Status Distribution</h2>
+              <p>Live breakdown from backend orders</p>
             </div>
             <Activity size={20} className="muted-icon" />
           </div>
-          {workflowOverviewStages.map(([name, description, status]) => (
-            <div className="pipeline-row" key={name}>
-              <div className="pipeline-icon">
-                <CheckCircle2 size={18} />
+          {distribution.length === 0 ? (
+            <p className="empty-state">
+              {loading ? "Loading status metrics..." : "No orders recorded yet."}
+            </p>
+          ) : (
+            distribution.map((row) => (
+              <div className="pipeline-row" key={row.status}>
+                <div className="pipeline-text">
+                  <strong>{row.label}</strong>
+                  <span>
+                    {row.count} {row.count === 1 ? "order" : "orders"} · {row.percentage}%
+                  </span>
+                </div>
+                <span className={`status ${row.badgeClass}`}>{row.count}</span>
               </div>
-              <div className="pipeline-text">
-                <strong>{name}</strong>
-                <span>{description}</span>
-              </div>
-              <span className={`status ${status === "Active" ? "processing" : "pending"}`}>
-                {status}
-              </span>
-            </div>
-          ))}
-          <p className="demo-note">Illustrative status — not connected to AWS yet.</p>
+            ))
+          )}
+          {hasMore && (
+            <p className="demo-note">
+              Showing metrics for currently loaded orders. Load more on the Orders page for full
+              totals.
+            </p>
+          )}
         </section>
       </div>
 
@@ -67,13 +126,18 @@ export default function OverviewPage({ orders, completed, failed, onViewAllOrder
         <div className="section-heading">
           <div>
             <h2>Recent Orders</h2>
-            <p>Latest customer order activity</p>
+            <p>Latest persisted customer orders</p>
           </div>
           <button type="button" className="text-button" onClick={onViewAllOrders}>
             View all <ArrowUpRight size={16} />
           </button>
         </div>
-        <OrdersTable orders={orders.slice(0, 5)} />
+        <OrdersTable
+          orders={orders.slice(0, 5)}
+          products={products}
+          onSelectOrder={onSelectOrder}
+          emptyMessage={loading ? "Loading recent orders..." : "No persisted orders yet."}
+        />
       </section>
     </>
   );

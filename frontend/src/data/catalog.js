@@ -13,26 +13,31 @@ const PRODUCT_MAP = Object.fromEntries(
   PRODUCT_CATALOG.map((product) => [product.productId, product])
 );
 
-export function getProductById(productId) {
+export function getProductById(productId, catalogList = PRODUCT_CATALOG) {
   if (typeof productId !== "string") return null;
-  return PRODUCT_MAP[productId.trim()] ?? null;
+  const trimmed = productId.trim();
+  if (Array.isArray(catalogList) && catalogList !== PRODUCT_CATALOG) {
+    const found = catalogList.find((p) => p.productId === trimmed);
+    if (found) return found;
+  }
+  return PRODUCT_MAP[trimmed] ?? null;
 }
 
-export function calculateOrderTotal(items) {
+export function calculateOrderTotal(items, catalogList = PRODUCT_CATALOG) {
   if (!Array.isArray(items)) return 0;
   return items.reduce((sum, item) => {
-    const product = getProductById(item?.productId);
+    const product = getProductById(item?.productId, catalogList);
     const qty = Number(item?.quantity);
     if (!product || !Number.isInteger(qty) || qty <= 0) return sum;
     return sum + product.unitPrice * qty;
   }, 0);
 }
 
-export function formatItemsSummary(items) {
+export function formatItemsSummary(items, catalogList = PRODUCT_CATALOG) {
   if (!Array.isArray(items) || items.length === 0) return "—";
   return items
     .map((item) => {
-      const product = getProductById(item.productId);
+      const product = getProductById(item.productId, catalogList);
       const label = product ? product.name : item.productId;
       return `${label} × ${item.quantity}`;
     })

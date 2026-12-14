@@ -93,6 +93,7 @@ Lists persisted orders sorted newest-first, omitting internal persistence fields
 **Query Parameters**:
 - `status` (optional): One of `PENDING`, `VALIDATED`, `PROCESSING`, `COMPLETED`, `REJECTED`, `OUT_OF_STOCK`, `PAYMENT_REJECTED`, `FAILED`.
 - `limit` (optional): Integer `1`–`100` (default `50`).
+- `nextToken` (optional): Opaque base64 pagination cursor returned by a previous page.
 
 **Response `200 OK`**:
 ```json
@@ -111,10 +112,12 @@ Lists persisted orders sorted newest-first, omitting internal persistence fields
       "updatedAt": "2026-12-14T09:00:01Z"
     }
   ],
-  "count": 1
+  "count": 1,
+  "nextToken": "..."
 }
 ```
-**Errors**: `400 Bad Request` on invalid `status` or `limit`; `503 Service Unavailable` on storage failure.
+`nextToken` is omitted when there are no further pages.
+**Errors**: `400 Bad Request` on invalid `status`, `limit`, or `nextToken`; `503 Service Unavailable` on storage failure.
 
 ---
 

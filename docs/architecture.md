@@ -77,6 +77,7 @@ aws-intelligent-order-processing/
 | `IDEMPOTENCY_TABLE` | SAM `!Ref IdempotencyTable` | DynamoDB Idempotency table name. |
 | `STATE_MACHINE_ARN` | SAM `!Ref OrderProcessingStateMachine` | Step Functions state machine ARN for API handlers. |
 | `AWS_REGION` | Lambda runtime default | Optional AWS region override for `boto3` clients. |
+| `VITE_API_BASE_URL` | `http://127.0.0.1:8000` (local dev) | Base URL used by [apiClient.js](../frontend/src/services/apiClient.js) to call `/products` and `/orders`. |
 
 ---
 

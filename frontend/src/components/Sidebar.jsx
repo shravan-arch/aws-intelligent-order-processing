@@ -1,3 +1,4 @@
+import { NavLink } from "react-router-dom";
 import {
   LayoutDashboard,
   ShoppingCart,
@@ -8,13 +9,13 @@ import {
 } from "lucide-react";
 
 const navigationItems = [
-  { name: "Overview", icon: LayoutDashboard },
-  { name: "Orders", icon: ShoppingCart },
-  { name: "Workflow Monitor", icon: Workflow },
-  { name: "Analytics", icon: ChartNoAxesCombined },
+  { name: "Overview", to: "/", icon: LayoutDashboard },
+  { name: "Orders", to: "/orders", icon: ShoppingCart },
+  { name: "Workflow Monitor", to: "/workflow", icon: Workflow },
+  { name: "Analytics", to: "/analytics", icon: ChartNoAxesCombined },
 ];
 
-export default function Sidebar({ activePage, onSelectPage, mobileMenuOpen }) {
+export default function Sidebar({ mobileMenuOpen, onNavigate }) {
   return (
     <aside className={`sidebar ${mobileMenuOpen ? "sidebar-open" : ""}`}>
       <div className="brand">
@@ -29,27 +30,33 @@ export default function Sidebar({ activePage, onSelectPage, mobileMenuOpen }) {
 
       <span className="nav-label">WORKSPACE</span>
       <nav>
-        {navigationItems.map(({ name, icon: NavIcon }) => (
-          <button
+        {navigationItems.map(({ name, to, icon: NavIcon }) => (
+          <NavLink
             key={name}
-            type="button"
-            className={`nav-item ${activePage === name ? "active" : ""}`}
-            onClick={() => onSelectPage(name)}
+            to={to}
+            end={to === "/"}
+            className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
+            onClick={onNavigate}
           >
             <NavIcon size={19} /> {name}
-          </button>
+          </NavLink>
         ))}
       </nav>
 
       <div className="sidebar-bottom">
-        <button type="button" className="nav-item" disabled title="Settings coming in a later phase">
+        <button
+          type="button"
+          className="nav-item"
+          disabled
+          title="Settings configuration is planned for a future phase"
+        >
           <Settings size={19} /> Settings
         </button>
         <div className="profile">
           <div className="avatar">SA</div>
           <div>
             <strong>Administrator</strong>
-            <span>Project workspace</span>
+            <span>Local integration</span>
           </div>
         </div>
       </div>
