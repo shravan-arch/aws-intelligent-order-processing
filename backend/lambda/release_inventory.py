@@ -37,6 +37,25 @@ def lambda_handler(event, context):
 
     repo = get_repository()
     result = repo.release_inventory(clean_order_id, reason=clean_reason)
+    if result["outcome"] == "RELEASED":
+        try:
+            existing_order = repo.get_order(clean_order_id)
+            owner_id = (
+                existing_order.get("ownerId", "workspace-default")
+                if existing_order
+                else "workspace-default"
+            )
+            repo.record_activity(
+                owner_id=owner_id,
+                event_type="INVENTORY_RELEASED",
+                actor_id="saga-workflow",
+                actor_label="OrderFlow Saga",
+                summary=f"Released reserved inventory for {clean_order_id} ({clean_reason})",
+                related_type="ORDER",
+                related_id=clean_order_id,
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
     return {
         "status": result["outcome"],

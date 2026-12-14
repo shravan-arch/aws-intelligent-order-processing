@@ -71,4 +71,6 @@ def lambda_handler(event, context):
     }
     if is_non_empty_string(event.get("customerName")):
         response["customerName"] = event["customerName"].strip()
+    if is_non_empty_string(event.get("ownerId")):
+        response["ownerId"] = event["ownerId"].strip()
     return response

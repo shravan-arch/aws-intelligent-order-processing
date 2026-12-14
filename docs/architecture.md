@@ -47,21 +47,27 @@ aws-intelligent-order-processing/
 
 ## AWS SAM Infrastructure (`infrastructure/template.yaml`)
 
-- **API Gateway HTTP API (`OrderFlowHttpApi`)**: Exposes `GET /products`, `POST /orders`, `GET /orders`, and `GET /orders/{orderId}` with parameterized CORS configuration (`CorsAllowOrigin`).
-- **3 API Lambda Functions**:
-  - `GetProductsFunction` (`api_products.lambda_handler`) — Read-only `InventoryTable` access.
-  - `CreateOrderApiFunction` (`api_create_order.lambda_handler`) — `OrdersTable` (`GetItem`), `IdempotencyTable` (`GetItem`, `PutItem`), and `states:StartExecution` on `OrderProcessingStateMachine`.
-  - `GetOrdersApiFunction` (`api_get_orders.lambda_handler`) — Read-only `OrdersTable` (`GetItem`, `Query`, `Scan` including GSIs), `IdempotencyTable` (`GetItem`), and `states:DescribeExecution`.
-- **6 Saga Lambda Functions**: `ValidateOrderFunction`, `CreateOrderFunction`, `CheckInventoryFunction`, `ReleaseInventoryFunction`, `ProcessPaymentFunction`, `UpdateOrderStatusFunction`, each scoped with least-privilege DynamoDB permissions.
+- **API Gateway HTTP API (`OrderFlowHttpApi`)**: Exposes product/inventory routes, order creation/monitoring routes, customer CRUD routes, notifications, activity log, local auth routes, and profile/settings routes with parameterized CORS (`CorsAllowOrigin`, including `GET,POST,PUT,PATCH,OPTIONS` and `Authorization,Idempotency-Key` headers).
+- **8 API Lambda Functions**:
+  - `GetProductsFunction` (`api_products.lambda_handler`) — Inventory reads/adjustments (`InventoryTable`), `IdempotencyTable`, `AppDataTable`.
+  - `CreateOrderApiFunction` (`api_create_order.lambda_handler`) — `OrdersTable` (`GetItem`), `IdempotencyTable`, `AppDataTable` (session/auth lookup), and `states:StartExecution` on `OrderProcessingStateMachine`.
+  - `GetOrdersApiFunction` (`api_get_orders.lambda_handler`) — Owner-scoped reads (`OrdersTable`, `PaymentsTable`, `IdempotencyTable`, `AppDataTable`) and `states:DescribeExecution`.
+  - `CustomersApiFunction` (`api_customers.lambda_handler`) — Customer directory/order aggregation (`AppDataTable`, `OrdersTable`).
+  - `NotificationsApiFunction` (`api_notifications.lambda_handler`) — Owner-scoped alerts & read state (`AppDataTable`).
+  - `ActivityApiFunction` (`api_activity.lambda_handler`) — Owner-scoped audit log (`AppDataTable`).
+  - `AuthApiFunction` (`api_auth.lambda_handler`) — Local registration/login/logout & `/auth/me` inspection (`AppDataTable`).
+  - `AccountApiFunction` (`api_account.lambda_handler`) — Profile & settings persistence (`AppDataTable`).
+- **6 Saga Lambda Functions**: `ValidateOrderFunction`, `CreateOrderFunction`, `CheckInventoryFunction`, `ReleaseInventoryFunction`, `ProcessPaymentFunction`, `UpdateOrderStatusFunction`, each preserving `ownerId` and emitting operational activity/notification records to `AppDataTable`.
 - **Step Functions State Machine (`OrderProcessingStateMachine`)**: `STANDARD` workflow loaded from `step-functions/order-workflow.asl.json` with `DefinitionSubstitutions` binding the 6 Saga Lambda ARNs and `LambdaInvokePolicy` permissions.
-- **4 DynamoDB Tables (`PAY_PER_REQUEST`)**:
+- **5 DynamoDB Tables (`PAY_PER_REQUEST`)**:
 
 | Table | Partition Key (PK) | Sort Key (SK) | GSIs |
 | :--- | :--- | :--- | :--- |
 | `OrdersTable` | `orderId` (`S`) | `recordType` (`S`) | `CustomerOrdersIndex` (`customerId`, `createdAt`), `StatusOrdersIndex` (`status`, `updatedAt`) |
-| `InventoryTable` | `productId` (`S`) | `warehouseId` (`S`) | — |
+| `InventoryTable` | `productId` (`S`) | `warehouseId` (`S`) | — (also stores `MOVEMENT#<timestamp>#<id>` stock audit rows) |
 | `PaymentsTable` | `transactionId` (`S`) | `orderId` (`S`) | `OrderPaymentsIndex` (`orderId`, `createdAt`) |
 | `IdempotencyTable` | `idempotencyKey` (`S`) | `scope` (`S`) | — |
+| `AppDataTable` | `pk` (`S`) | `sk` (`S`) | — (stores `USER#<id>` profiles/customers/notifications/activity/settings, `EMAIL#<email>` lookup, and `SESSION#<token>`) |
 
 ---
 
@@ -69,15 +75,24 @@ aws-intelligent-order-processing/
 
 | Variable | Values / Default | Purpose |
 | :--- | :--- | :--- |
-| `ORDERFLOW_STORAGE_BACKEND` | `memory` (local default), `sqlite`, `dynamodb` (SAM / Lambda default) | Explicit repository selection; `dynamodb` fails closed without silent fallback. |
+| `ORDERFLOW_STORAGE_BACKEND` | `memory` (Lambda default unless configured), `sqlite`, `dynamodb` (SAM default) | Explicit repository selection; `dynamodb` fails closed without silent fallback. |
 | `ORDERFLOW_SQLITE_PATH` | `./.local/orderflow.db` | Local SQLite file path when `ORDERFLOW_STORAGE_BACKEND=sqlite`. |
+| `ORDERFLOW_AUTH_MODE` | `local` (default) \| `cognito` | Controls session resolution (server-side Bearer sessions vs verified API Gateway Cognito JWT claims). |
+| `ORDERFLOW_AUTH_REQUIRED` | `false` (unit tests), `true` (`local_server.py` & SAM `AuthRequired` parameter) | Fail-closed enforcement requiring verified auth before serving API routes. |
 | `ORDERS_TABLE` | SAM `!Ref OrdersTable` | DynamoDB Orders table name. |
 | `INVENTORY_TABLE` | SAM `!Ref InventoryTable` | DynamoDB Inventory table name. |
 | `PAYMENTS_TABLE` | SAM `!Ref PaymentsTable` | DynamoDB Payments table name. |
 | `IDEMPOTENCY_TABLE` | SAM `!Ref IdempotencyTable` | DynamoDB Idempotency table name. |
+| `APP_DATA_TABLE` | SAM `!Ref AppDataTable` | DynamoDB AppData single-table entity store for auth, customers, notifications, activity & settings. |
 | `STATE_MACHINE_ARN` | SAM `!Ref OrderProcessingStateMachine` | Step Functions state machine ARN for API handlers. |
 | `AWS_REGION` | Lambda runtime default | Optional AWS region override for `boto3` clients. |
-| `VITE_API_BASE_URL` | `http://127.0.0.1:8000` (local dev) | Base URL used by [apiClient.js](../frontend/src/services/apiClient.js) to call `/products` and `/orders`. |
+| `VITE_API_BASE_URL` | `http://127.0.0.1:8000` (local dev) | Base URL used by [apiClient.js](../frontend/src/services/apiClient.js). |
+
+### Future AWS Cognito Integration Prerequisites (Prepared, Not Deployed)
+
+- Provision an Amazon Cognito User Pool & App Client, and attach an API Gateway HTTP API `JwtAuthorizer` to protected routes.
+- Set SAM parameters `AuthMode=cognito` and `AuthRequired=true` (setting `ORDERFLOW_AUTH_MODE=cognito` on Lambdas).
+- Replace local `/auth/register` and `/auth/login` token storage in the frontend with Cognito Hosted UI or Amplify/OAuth2 PKCE tokens passed in `Authorization: Bearer <jwt>`.
 
 ---
 

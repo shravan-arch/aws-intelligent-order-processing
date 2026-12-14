@@ -96,6 +96,34 @@ def extract_query_params(event):
     return params if isinstance(params, dict) else {}
 
 
+def extract_http_method(event):
+    """Extract uppercase HTTP method from API Gateway v1/v2 events."""
+    if not isinstance(event, dict):
+        return "GET"
+    ctx_method = event.get("requestContext", {}).get("http", {}).get("method")
+    if isinstance(ctx_method, str) and ctx_method:
+        return ctx_method.upper()
+    v1_method = event.get("httpMethod")
+    if isinstance(v1_method, str) and v1_method:
+        return v1_method.upper()
+    return "GET"
+
+
+def extract_raw_path(event):
+    """Extract normalized request path from API Gateway v1/v2 events."""
+    if not isinstance(event, dict):
+        return "/"
+    raw_path = (
+        event.get("rawPath")
+        or event.get("path")
+        or event.get("requestContext", {}).get("http", {}).get("path")
+        or "/"
+    )
+    if not isinstance(raw_path, str):
+        return "/"
+    return raw_path.rstrip("/") or "/"
+
+
 def derive_workflow_status(order_status):
     """Map an OrderFlow order status to a Step Functions workflow status."""
     if order_status == "COMPLETED":

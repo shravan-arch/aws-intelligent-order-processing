@@ -132,6 +132,34 @@ Retrieves a single persisted order, its workflow status (from Step Functions `De
 
 ---
 
+### 2.5 Extended Operational, Account & Inventory Endpoints
+
+When `ORDERFLOW_AUTH_REQUIRED=true`, protected routes require either:
+- **Local mode (`ORDERFLOW_AUTH_MODE=local`)**: `Authorization: Bearer <token>` issued by `POST /auth/register` or `POST /auth/login`.
+- **Cognito mode (`ORDERFLOW_AUTH_MODE=cognito`)**: Verified API Gateway HTTP API JWT authorizer claims (`requestContext.authorizer.jwt.claims.sub`). User identity is never trusted from client request bodies.
+
+| Method | Path | Handler | Purpose |
+|---|---|---|---|
+| `GET` | `/products/{productId}` | `api_products.py` | Product details and recent stock movements |
+| `POST` | `/products/{productId}/adjust-stock` | `api_products.py` | Atomic stock adjustment (`delta`, `reason`), records movement, activity, and `LOW_STOCK` notification |
+| `GET` | `/customers` | `api_customers.py` | Owner-scoped customer directory aggregated with order counts & spending |
+| `POST` | `/customers` | `api_customers.py` | Create owner-scoped customer (`customerId`, `name`, optional contact fields) |
+| `GET` | `/customers/{customerId}` | `api_customers.py` | Customer profile + owner-scoped order history |
+| `PUT` | `/customers/{customerId}` | `api_customers.py` | Update owner-scoped customer record |
+| `GET` | `/notifications` | `api_notifications.py` | List owner-scoped notifications + `unreadCount` (`unreadOnly`, `limit`) |
+| `POST` | `/notifications/{notificationId}/read` | `api_notifications.py` | Mark single notification as read |
+| `POST` | `/notifications/read-all` | `api_notifications.py` | Mark all owner notifications as read |
+| `GET` | `/activity` | `api_activity.py` | Owner-scoped operational audit feed (`eventType`, `limit`) |
+| `POST` | `/auth/register` | `api_auth.py` | Local user registration (PBKDF2-HMAC-SHA256 + opaque session token) |
+| `POST` | `/auth/login` | `api_auth.py` | Local user sign-in |
+| `POST` | `/auth/logout` | `api_auth.py` | Revoke Bearer session token |
+| `GET` | `/auth/me` | `api_auth.py` | Inspect authenticated user context (`user`, `authMode`) |
+| `GET` / `PUT` | `/profile` | `api_account.py` | Read or update authenticated user profile (`name`, `jobTitle`, `company`, `phone`) |
+| `POST` | `/profile/password` | `api_account.py` | Update password in `local` mode (Cognito handles passwords externally in `cognito` mode) |
+| `GET` / `PUT` | `/settings` | `api_account.py` | Read or persist density, pagination, workflow polling, and notification preferences |
+
+---
+
 ## 3. Internal Saga Lambda Contracts
 
 - **`validate_order`**: Validates payload & computes catalog `totalAmount`.

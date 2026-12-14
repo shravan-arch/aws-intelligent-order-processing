@@ -1,5 +1,9 @@
 import { RefreshCw } from "lucide-react";
 import {
+  EmptyStateIllustration,
+  WorkflowStageIndicator,
+} from "../components/VisualAssets";
+import {
   formatOrderDateTime,
   formatStatusLabel,
   getStatusBadgeClass,
@@ -13,6 +17,27 @@ const SAGA_ARCHITECTURE_STEPS = [
   ["5. CompleteOrder", "Persists final COMPLETED or compensated failure status"],
 ];
 
+function formatDuration(createdAt, updatedAt) {
+  if (!createdAt || !updatedAt) return "—";
+  const start = Date.parse(createdAt);
+  const end = Date.parse(updatedAt);
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return "—";
+  const ms = end - start;
+  if (ms < 1000) return `${ms} ms`;
+  return `${(ms / 1000).toFixed(2)} s`;
+}
+
+function resolveRunnerType(executionArn) {
+  if (!executionArn) return "Not recorded";
+  if (executionArn.startsWith("local-dev:") || executionArn.startsWith("local-mock:")) {
+    return "Local Saga Runner";
+  }
+  if (executionArn.startsWith("arn:aws:states:")) {
+    return "AWS Step Functions";
+  }
+  return "Workflow Engine";
+}
+
 export default function WorkflowMonitorPage({
   orders,
   loading,
@@ -21,79 +46,117 @@ export default function WorkflowMonitorPage({
   onSelectOrder,
 }) {
   return (
-    <div className="details-stack">
-      <section className="content-card">
-        <div className="section-heading">
+    <div className="of-form-grid" style={{ gap: 18 }}>
+      <section className="of-card">
+        <div className="of-card-header">
           <div>
-            <h2>Live Order Executions</h2>
-            <p>Persisted order and workflow execution statuses from the backend API.</p>
+            <h2>Workflow Executions</h2>
+            <p className="of-card-subtitle">
+              Real execution statuses, timestamps, compensation outcomes, and failure details.
+            </p>
           </div>
-          <button type="button" className="secondary-button" onClick={onRefresh} disabled={loading}>
-            <RefreshCw size={15} className={loading ? "spin" : ""} /> Refresh
+          <button
+            type="button"
+            className="of-btn-secondary"
+            onClick={onRefresh}
+            disabled={loading}
+          >
+            <RefreshCw size={15} className={loading ? "of-spin" : ""} /> Refresh
           </button>
         </div>
 
         {error && (
-          <div className="banner-error">
+          <div className="of-alert error" style={{ marginBottom: 16 }}>
             <span>{error}</span>
-            <button type="button" className="text-button" onClick={onRefresh}>
+            <button type="button" className="of-btn-ghost" onClick={onRefresh}>
               <RefreshCw size={14} /> Retry
             </button>
           </div>
         )}
 
-        <div className="table-wrap">
-          <table>
+        <div className="of-table-wrap">
+          <table className="of-table">
             <thead>
               <tr>
-                <th>ORDER ID</th>
-                <th>ORDER STATUS</th>
-                <th>WORKFLOW STATUS</th>
-                <th>EXECUTION ARN</th>
-                <th>UPDATED</th>
+                <th>Order ID</th>
+                <th>Runner</th>
+                <th>Order Status</th>
+                <th>Workflow Status</th>
+                <th>Stages</th>
+                <th>Duration</th>
+                <th>Compensation / Outcome</th>
+                <th>Execution Reference</th>
+                <th>Updated</th>
               </tr>
             </thead>
             <tbody>
-              {orders.map((order) => (
-                <tr
-                  key={order.orderId}
-                  className="clickable-row"
-                  onClick={() => onSelectOrder(order.orderId)}
-                >
-                  <td className="order-id">
-                    <button
-                      type="button"
-                      className="order-link-button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectOrder(order.orderId);
-                      }}
-                    >
-                      {order.orderId}
-                    </button>
-                  </td>
-                  <td>
-                    <span className={`status ${getStatusBadgeClass(order.status)}`}>
-                      {formatStatusLabel(order.status)}
-                    </span>
-                  </td>
-                  <td>
-                    <span
-                      className={`status ${getStatusBadgeClass(order.workflowStatus || order.status)}`}
-                    >
-                      {order.workflowStatus || "UNKNOWN"}
-                    </span>
-                  </td>
-                  <td className="mono-cell">{order.executionArn || "—"}</td>
-                  <td>{formatOrderDateTime(order.updatedAt || order.createdAt)}</td>
-                </tr>
-              ))}
+              {orders.map((order) => {
+                const compensated = order.status === "PAYMENT_REJECTED";
+                return (
+                  <tr
+                    key={order.orderId}
+                    className="clickable"
+                    onClick={() => onSelectOrder(order.orderId)}
+                  >
+                    <td>
+                      <button
+                        type="button"
+                        className="of-order-link"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectOrder(order.orderId);
+                        }}
+                      >
+                        {order.orderId}
+                      </button>
+                    </td>
+                    <td>
+                      <span className="of-badge neutral">
+                        {resolveRunnerType(order.executionArn)}
+                      </span>
+                    </td>
+                    <td>
+                      <span className={`of-badge ${getStatusBadgeClass(order.status)}`}>
+                        {formatStatusLabel(order.status)}
+                      </span>
+                    </td>
+                    <td>
+                      <span
+                        className={`of-badge ${getStatusBadgeClass(
+                          order.workflowStatus || order.status
+                        )}`}
+                      >
+                        {order.workflowStatus || "UNKNOWN"}
+                      </span>
+                    </td>
+                    <td>
+                      <WorkflowStageIndicator status={order.status} />
+                    </td>
+                    <td>{formatDuration(order.createdAt, order.updatedAt)}</td>
+                    <td>
+                      {compensated
+                        ? "Inventory Released"
+                        : order.status === "COMPLETED"
+                          ? "Payment Authorized"
+                          : order.status === "OUT_OF_STOCK"
+                            ? "No Stock Reserved"
+                            : "—"}
+                    </td>
+                    <td className="of-mono">{order.executionArn || "—"}</td>
+                    <td>{formatOrderDateTime(order.updatedAt || order.createdAt)}</td>
+                  </tr>
+                );
+              })}
               {orders.length === 0 && (
                 <tr>
-                  <td colSpan="5" className="empty-state">
-                    {loading
-                      ? "Loading workflow executions..."
-                      : "No order workflow executions recorded yet."}
+                  <td colSpan="9" className="of-empty-state">
+                    <EmptyStateIllustration variant="workflow" />
+                    <strong>
+                      {loading
+                        ? "Loading workflow executions..."
+                        : "No order workflow executions recorded yet."}
+                    </strong>
+                    <span>Create an order to trace live Step Functions Saga states.</span>
                   </td>
                 </tr>
               )}
@@ -102,18 +165,22 @@ export default function WorkflowMonitorPage({
         </div>
       </section>
 
-      <section className="content-card">
-        <h2>Step Functions Saga Topology (Reference)</h2>
-        <p className="muted">
-          Configured state machine execution path defined in{" "}
-          <code>step-functions/order-workflow.asl.json</code>. Click any order above to inspect its
-          persisted transition history.
-        </p>
-        <div className="workflow-list">
+      <section className="of-card">
+        <div className="of-card-header">
+          <div>
+            <h2>Step Functions Saga Topology (Reference)</h2>
+            <p className="of-card-subtitle">
+              Configured state machine path defined in{" "}
+              <span className="of-mono">step-functions/order-workflow.asl.json</span>. Click any
+              order row above to inspect its recorded transition history.
+            </p>
+          </div>
+        </div>
+        <div className="of-timeline">
           {SAGA_ARCHITECTURE_STEPS.map(([title, description], i) => (
-            <div className="workflow-step" key={title}>
-              <div className="step-number">{i + 1}</div>
-              <div className="step-info">
+            <div className="of-timeline-item" key={title}>
+              <div className="of-timeline-step">{i + 1}</div>
+              <div className="of-timeline-body">
                 <strong>{title}</strong>
                 <span>{description}</span>
               </div>

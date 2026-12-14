@@ -121,13 +121,11 @@ def run_asl_workflow(asl_definition, initial_input, handler_registry):
                     task_result = handler(payload, None)
                     task_error = None
                     break
-                except SimulatedLambdaServiceError as exc:
-                    task_error = exc
-                    if exc.error_name not in retryable_errors or attempt >= max_attempts:
-                        break
                 except Exception as exc:  # noqa: BLE001
                     task_error = exc
-                    break
+                    err_name = getattr(exc, "error_name", type(exc).__name__)
+                    if err_name not in retryable_errors or attempt >= max_attempts:
+                        break
 
             if task_error is not None:
                 caught = False

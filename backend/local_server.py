@@ -1,7 +1,7 @@
 """
 Local development HTTP server for OrderFlow (non-AWS, local integration only).
 
-Exposes the Phase 3 API Gateway routes locally over HTTP using Python's
+Exposes the OrderFlow API Gateway routes locally over HTTP using Python's
 standard library and invokes the exact Lambda handlers and Step Functions ASL
 Saga definition against the configured local repository (SQLite or memory).
 
@@ -26,8 +26,13 @@ ASL_PATH = ROOT / "step-functions" / "order-workflow.asl.json"
 if str(LAMBDA_DIR) not in sys.path:
     sys.path.insert(0, str(LAMBDA_DIR))
 
+import api_account
+import api_activity
+import api_auth
 import api_create_order
+import api_customers
 import api_get_orders
+import api_notifications
 import api_products
 import check_inventory
 import create_order
@@ -237,56 +242,141 @@ def create_local_request_handler(repository=None, workflow_client=None, cors_ori
             for key, value in resp.get("headers", {}).items():
                 self.send_header(key, value)
             self.send_header("Access-Control-Allow-Origin", cors_origin)
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, OPTIONS")
             self.send_header(
-                "Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key"
+                "Access-Control-Allow-Headers",
+                "Content-Type, Authorization, Idempotency-Key",
             )
             self.send_header("Content-Length", str(len(body_bytes)))
             self.end_headers()
             self.wfile.write(body_bytes)
 
-        def do_OPTIONS(self):
-            self.send_response(204)
-            self.send_header("Access-Control-Allow-Origin", cors_origin)
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header(
-                "Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key"
-            )
-            self.send_header("Content-Length", "0")
-            self.end_headers()
+        def _read_body(self):
+            try:
+                content_length = int(self.headers.get("Content-Length", "0") or "0")
+            except ValueError:
+                return None, "Invalid Content-Length header"
+            if content_length < 0 or content_length > 1048576:
+                return None, "Invalid request payload size"
+            raw_body = self.rfile.read(content_length).decode("utf-8", errors="replace")
+            return raw_body, None
 
-        def do_GET(self):
+        def _dispatch(self, method):
             parsed = urlparse(self.path)
             path = parsed.path.rstrip("/") or "/"
             raw_query = parse_qs(parsed.query, keep_blank_values=True)
             query_params = {k: v[-1] for k, v in raw_query.items()} if raw_query else None
+            headers = {k.lower(): v for k, v in self.headers.items()}
             repo = repository if repository is not None else get_repository()
 
-            if path == "/products":
-                resp = api_products.lambda_handler({"queryStringParameters": query_params}, None, repository=repo)
+            raw_body = None
+            if method in ("POST", "PUT", "PATCH"):
+                raw_body, body_err = self._read_body()
+                if body_err:
+                    self._send_lambda_response(
+                        {
+                            "statusCode": 400,
+                            "headers": {"Content-Type": "application/json"},
+                            "body": json.dumps({"error": body_err}),
+                        }
+                    )
+                    return
+
+            base_event = {
+                "httpMethod": method,
+                "rawPath": path,
+                "headers": headers,
+                "queryStringParameters": query_params,
+                "body": raw_body,
+                "isBase64Encoded": False,
+            }
+
+            # Auth endpoints
+            if path in ("/auth/register", "/auth/login", "/auth/logout", "/auth/me"):
+                resp = api_auth.lambda_handler(base_event, None, repository=repo)
                 self._send_lambda_response(resp)
                 return
 
-            if path == "/orders":
+            # Profile & Settings
+            if path in ("/profile", "/profile/password", "/settings"):
+                resp = api_account.lambda_handler(base_event, None, repository=repo)
+                self._send_lambda_response(resp)
+                return
+
+            # Products & Inventory
+            if path == "/products" and method == "GET":
+                resp = api_products.lambda_handler(base_event, None, repository=repo)
+                self._send_lambda_response(resp)
+                return
+            if path.startswith("/products/"):
+                rest = path[len("/products/") :]
+                if rest.endswith("/adjust-stock") and method == "POST":
+                    product_id = unquote(rest[: -len("/adjust-stock")].rstrip("/"))
+                    base_event["pathParameters"] = {"productId": product_id}
+                    resp = api_products.lambda_handler(base_event, None, repository=repo)
+                    self._send_lambda_response(resp)
+                    return
+                if "/" not in rest and method == "GET":
+                    base_event["pathParameters"] = {"productId": unquote(rest)}
+                    resp = api_products.lambda_handler(base_event, None, repository=repo)
+                    self._send_lambda_response(resp)
+                    return
+
+            # Customers
+            if path == "/customers":
+                resp = api_customers.lambda_handler(base_event, None, repository=repo)
+                self._send_lambda_response(resp)
+                return
+            if path.startswith("/customers/"):
+                customer_id = unquote(path[len("/customers/") :])
+                if "/" not in customer_id:
+                    base_event["pathParameters"] = {"customerId": customer_id}
+                    resp = api_customers.lambda_handler(base_event, None, repository=repo)
+                    self._send_lambda_response(resp)
+                    return
+
+            # Notifications
+            if path == "/notifications" and method == "GET":
+                resp = api_notifications.lambda_handler(base_event, None, repository=repo)
+                self._send_lambda_response(resp)
+                return
+            if path == "/notifications/read-all" and method == "POST":
+                resp = api_notifications.lambda_handler(base_event, None, repository=repo)
+                self._send_lambda_response(resp)
+                return
+            if path.startswith("/notifications/") and path.endswith("/read") and method == "POST":
+                notif_id = unquote(
+                    path[len("/notifications/") : -len("/read")].rstrip("/")
+                )
+                base_event["pathParameters"] = {"notificationId": notif_id}
+                resp = api_notifications.lambda_handler(base_event, None, repository=repo)
+                self._send_lambda_response(resp)
+                return
+
+            # Activity Log
+            if path == "/activity" and method == "GET":
+                resp = api_activity.lambda_handler(base_event, None, repository=repo)
+                self._send_lambda_response(resp)
+                return
+
+            # Orders
+            if path == "/orders" and method == "GET":
                 resp = api_get_orders.lambda_handler(
-                    {"queryStringParameters": query_params},
-                    None,
-                    repository=repo,
-                    workflow_client=active_workflow,
+                    base_event, None, repository=repo, workflow_client=active_workflow
                 )
                 self._send_lambda_response(resp)
                 return
-
-            if path.startswith("/orders/"):
+            if path == "/orders" and method == "POST":
+                resp = api_create_order.lambda_handler(
+                    base_event, None, repository=repo, workflow_client=active_workflow
+                )
+                self._send_lambda_response(resp)
+                return
+            if path.startswith("/orders/") and method == "GET":
                 order_id = unquote(path[len("/orders/") :])
+                base_event["pathParameters"] = {"orderId": order_id}
                 resp = api_get_orders.lambda_handler(
-                    {
-                        "pathParameters": {"orderId": order_id},
-                        "queryStringParameters": query_params,
-                    },
-                    None,
-                    repository=repo,
-                    workflow_client=active_workflow,
+                    base_event, None, repository=repo, workflow_client=active_workflow
                 )
                 self._send_lambda_response(resp)
                 return
@@ -299,49 +389,28 @@ def create_local_request_handler(repository=None, workflow_client=None, cors_ori
                 }
             )
 
-        def do_POST(self):
-            parsed = urlparse(self.path)
-            path = parsed.path.rstrip("/") or "/"
-            if path != "/orders":
-                self._send_lambda_response(
-                    {
-                        "statusCode": 404,
-                        "headers": {"Content-Type": "application/json"},
-                        "body": json.dumps({"error": "Route not found"}),
-                    }
-                )
-                return
-
-            try:
-                content_length = int(self.headers.get("Content-Length", "0") or "0")
-            except ValueError:
-                self._send_lambda_response(
-                    {
-                        "statusCode": 400,
-                        "headers": {"Content-Type": "application/json"},
-                        "body": json.dumps({"error": "Invalid Content-Length header"}),
-                    }
-                )
-                return
-            if content_length < 0 or content_length > 1048576:
-                self._send_lambda_response(
-                    {
-                        "statusCode": 400,
-                        "headers": {"Content-Type": "application/json"},
-                        "body": json.dumps({"error": "Invalid request payload size"}),
-                    }
-                )
-                return
-            raw_body = self.rfile.read(content_length).decode("utf-8", errors="replace")
-            repo = repository if repository is not None else get_repository()
-            headers = {k.lower(): v for k, v in self.headers.items()}
-            resp = api_create_order.lambda_handler(
-                {"body": raw_body, "headers": headers, "isBase64Encoded": False},
-                None,
-                repository=repo,
-                workflow_client=active_workflow,
+        def do_OPTIONS(self):
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", cors_origin)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, OPTIONS")
+            self.send_header(
+                "Access-Control-Allow-Headers",
+                "Content-Type, Authorization, Idempotency-Key",
             )
-            self._send_lambda_response(resp)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_GET(self):
+            self._dispatch("GET")
+
+        def do_POST(self):
+            self._dispatch("POST")
+
+        def do_PUT(self):
+            self._dispatch("PUT")
+
+        def do_PATCH(self):
+            self._dispatch("PATCH")
 
     return OrderFlowLocalHandler
 
@@ -352,6 +421,8 @@ def main():
         os.environ["ORDERFLOW_STORAGE_BACKEND"] = "sqlite"
     if not os.environ.get("ORDERFLOW_SQLITE_PATH"):
         os.environ["ORDERFLOW_SQLITE_PATH"] = str(ROOT / ".local" / "orderflow.db")
+    if not os.environ.get("ORDERFLOW_AUTH_REQUIRED"):
+        os.environ["ORDERFLOW_AUTH_REQUIRED"] = "true"
 
     host = os.environ.get("ORDERFLOW_LOCAL_HOST", "127.0.0.1")
     port = int(os.environ.get("ORDERFLOW_LOCAL_PORT", "8000"))
@@ -361,10 +432,11 @@ def main():
     handler_cls = create_local_request_handler(repository=repo, cors_origin=cors_origin)
     server = ThreadingHTTPServer((host, port), handler_cls)
     LOGGER.info(
-        "OrderFlow local dev API listening on http://%s:%s (storage=%s)",
+        "OrderFlow local dev API listening on http://%s:%s (storage=%s, auth_required=%s)",
         host,
         port,
         repo.backend_name,
+        os.environ.get("ORDERFLOW_AUTH_REQUIRED"),
     )
     try:
         server.serve_forever()

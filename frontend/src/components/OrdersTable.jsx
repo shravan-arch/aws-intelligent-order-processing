@@ -4,33 +4,34 @@ import {
   formatStatusLabel,
   getStatusBadgeClass,
 } from "../schemas/orderSchema";
+import { EmptyStateIllustration } from "./VisualAssets";
 
 export default function OrdersTable({ orders, products, onSelectOrder, emptyMessage }) {
   return (
-    <div className="table-wrap">
-      <table>
+    <div className="of-table-wrap">
+      <table className="of-table">
         <thead>
           <tr>
-            <th>ORDER ID</th>
-            <th>CUSTOMER</th>
-            <th>ITEMS</th>
-            <th>AMOUNT</th>
-            <th>DATE</th>
-            <th>STATUS</th>
+            <th>Order ID</th>
+            <th>Customer</th>
+            <th>Items</th>
+            <th>Amount</th>
+            <th>Date</th>
+            <th>Status</th>
           </tr>
         </thead>
         <tbody>
           {orders.map((order) => (
             <tr
               key={order.orderId}
-              className={onSelectOrder ? "clickable-row" : ""}
+              className={onSelectOrder ? "clickable" : ""}
               onClick={onSelectOrder ? () => onSelectOrder(order.orderId) : undefined}
             >
-              <td className="order-id">
+              <td>
                 {onSelectOrder ? (
                   <button
                     type="button"
-                    className="order-link-button"
+                    className="of-order-link"
                     onClick={(e) => {
                       e.stopPropagation();
                       onSelectOrder(order.orderId);
@@ -39,7 +40,7 @@ export default function OrdersTable({ orders, products, onSelectOrder, emptyMess
                     {order.orderId}
                   </button>
                 ) : (
-                  order.orderId
+                  <strong>{order.orderId}</strong>
                 )}
               </td>
               <td>{order.customerName || order.customerId || "—"}</td>
@@ -51,7 +52,7 @@ export default function OrdersTable({ orders, products, onSelectOrder, emptyMess
               </td>
               <td>{formatOrderDate(order.createdAt) || order.date || "—"}</td>
               <td>
-                <span className={`status ${getStatusBadgeClass(order.status)}`}>
+                <span className={`of-badge ${getStatusBadgeClass(order.status)}`}>
                   {formatStatusLabel(order.status)}
                 </span>
               </td>
@@ -59,8 +60,10 @@ export default function OrdersTable({ orders, products, onSelectOrder, emptyMess
           ))}
           {orders.length === 0 && (
             <tr>
-              <td colSpan="6" className="empty-state">
-                {emptyMessage || "No matching orders found."}
+              <td colSpan="6" className="of-empty-state">
+                <EmptyStateIllustration variant="orders" />
+                <strong>{emptyMessage || "No matching orders found."}</strong>
+                <span>Orders submitted through the workspace will appear here automatically.</span>
               </td>
             </tr>
           )}

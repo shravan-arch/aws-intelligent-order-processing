@@ -29,7 +29,9 @@ Copy-Item frontend\.env.example frontend\.env
 python backend/local_server.py
 ```
 
-This runs the Phase 3 API handlers (`GET /products`, `POST /orders`, `GET /orders`, `GET /orders/{orderId}`) and local Step Functions Saga runner backed by local SQLite persistence (`./.local/orderflow.db`).
+This runs all OrderFlow API handlers (`/auth/*`, `/products`, `/products/{productId}/adjust-stock`, `/orders`, `/orders/{orderId}`, `/customers`, `/notifications`, `/activity`, `/profile`, `/settings`) and the local Step Functions Saga runner backed by local SQLite persistence (`./.local/orderflow.db`) with authentication enabled (`ORDERFLOW_AUTH_MODE=local`, `ORDERFLOW_AUTH_REQUIRED=true`).
+
+> Register an account from `/register` in the UI (or via `POST /auth/register`) before creating orders, managing inventory, or viewing activity/notifications in authenticated local mode.
 
 ### 3. Start the React Frontend
 

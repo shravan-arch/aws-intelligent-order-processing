@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CheckCircle2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { CheckCircle2, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import {
   PAYMENT_TRANSACTION_LIMIT,
   calculateOrderTotal,
@@ -138,93 +138,102 @@ export default function CreateOrderModal({
   }
 
   return (
-    <div className="modal-backdrop" onClick={submitting ? undefined : onClose}>
+    <div className="of-modal-backdrop" onClick={submitting ? undefined : onClose}>
       <form
-        className="order-modal"
+        className="of-modal"
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
         noValidate
       >
-        <div className="section-heading">
+        <div className="of-modal-header">
           <div>
             <h2>{createdResult ? "Order Submitted" : "Create New Order"}</h2>
             <p>
               {createdResult
-                ? "Your order was accepted by the backend workflow."
-                : "Select catalog products and quantities. Backend calculates final pricing."}
+                ? "Your order was accepted by the OrderFlow workflow."
+                : "Select catalog products and quantities. Backend calculates authoritative totals."}
             </p>
           </div>
           <button
             type="button"
-            className="close-button"
+            className="of-icon-btn"
             onClick={onClose}
             disabled={submitting}
-            aria-label="Close"
+            aria-label="Close modal"
           >
-            ×
+            <X size={16} />
           </button>
         </div>
 
         {createdResult ? (
-          <div className="submission-success">
-            <div className="submission-badge-row">
-              <CheckCircle2 size={20} className="success-icon" />
-              <strong>{createdResult.orderId}</strong>
-              <span className={`status ${getStatusBadgeClass(createdResult.status)}`}>
+          <div className="of-form-grid">
+            <div className="of-alert success">
+              <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <CheckCircle2 size={18} />
+                <strong>{createdResult.orderId}</strong>
+              </span>
+              <span className={`of-badge ${getStatusBadgeClass(createdResult.status)}`}>
                 {formatStatusLabel(createdResult.status)}
               </span>
             </div>
-            <div className="submission-meta-grid">
-              <div>
-                <span>Workflow Status</span>
-                <strong>{createdResult.workflowStatus || "RUNNING"}</strong>
+
+            <div className="of-form-row-2">
+              <div className="of-card" style={{ padding: 12 }}>
+                <span className="of-card-subtitle">Workflow Status</span>
+                <div style={{ fontWeight: 700, marginTop: 4 }}>
+                  {createdResult.workflowStatus || "RUNNING"}
+                </div>
               </div>
-              <div>
-                <span>Authoritative Total</span>
-                <strong>
+              <div className="of-card" style={{ padding: 12 }}>
+                <span className="of-card-subtitle">Authoritative Total</span>
+                <div style={{ fontWeight: 700, marginTop: 4 }}>
                   ₹{Number(createdResult.totalAmount ?? calculatedTotal).toLocaleString("en-IN")}
-                </strong>
+                </div>
               </div>
             </div>
+
             {createdResult.executionArn && (
-              <p className="execution-arn-line">
-                Execution: <code>{createdResult.executionArn}</code>
-              </p>
+              <div className="of-alert info">
+                <span className="of-mono">Execution: {createdResult.executionArn}</span>
+              </div>
             )}
+
             {createdResult.idempotentReplay && (
-              <p className="demo-note">
-                Idempotent replay returned the existing order without duplicating execution.
-              </p>
+              <div className="of-alert warning">
+                <span>Idempotent replay returned the existing order without duplicate execution.</span>
+              </div>
             )}
-            <div className="modal-actions-row">
+
+            <div className="of-form-row-2">
               <button
                 type="button"
-                className="primary-button"
+                className="of-btn-primary"
                 onClick={() => onViewOrder(createdResult.orderId)}
               >
                 View Order Details
               </button>
-              <button type="button" className="secondary-button" onClick={handleResetForNewOrder}>
+              <button type="button" className="of-btn-secondary" onClick={handleResetForNewOrder}>
                 Create Another
               </button>
             </div>
           </div>
         ) : (
-          <>
+          <div className="of-form-grid">
             {productsError && (
-              <div className="form-error-row">
+              <div className="of-alert error">
                 <span>{productsError}</span>
-                <button type="button" className="text-button" onClick={onRetryProducts}>
+                <button type="button" className="of-btn-ghost" onClick={onRetryProducts}>
                   <RefreshCw size={13} /> Retry
                 </button>
               </div>
             )}
 
-            <div className="modal-row">
-              <div>
+            <div className="of-form-row-2">
+              <div className="of-field">
                 <label htmlFor="orderId">Order ID</label>
                 <input
                   id="orderId"
+                  className="of-input"
                   required
                   value={orderId}
                   onChange={(e) => {
@@ -234,10 +243,11 @@ export default function CreateOrderModal({
                   placeholder="ORD-1043"
                 />
               </div>
-              <div>
+              <div className="of-field">
                 <label htmlFor="customerId">Customer ID</label>
                 <input
                   id="customerId"
+                  className="of-input"
                   required
                   value={customerId}
                   onChange={(e) => {
@@ -249,10 +259,11 @@ export default function CreateOrderModal({
               </div>
             </div>
 
-            <div>
+            <div className="of-field">
               <label htmlFor="customerName">Customer name (optional)</label>
               <input
                 id="customerName"
+                className="of-input"
                 value={customerName}
                 onChange={(e) => {
                   setCustomerName(e.target.value);
@@ -262,91 +273,128 @@ export default function CreateOrderModal({
               />
             </div>
 
-            <div className="items-header">
-              <label>Order items</label>
-              <button
-                type="button"
-                className="text-button"
-                onClick={addItemRow}
-                disabled={availableCatalog.length === 0 || submitting}
+            <div className="of-field">
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
               >
-                <Plus size={14} /> Add item
-              </button>
+                <label>Order items</label>
+                <button
+                  type="button"
+                  className="of-btn-ghost"
+                  onClick={addItemRow}
+                  disabled={availableCatalog.length === 0 || submitting}
+                >
+                  <Plus size={14} /> Add item
+                </button>
+              </div>
+
+              {productsLoading && availableCatalog.length === 0 ? (
+                <p className="of-card-subtitle">Loading catalog from backend...</p>
+              ) : (
+                <div style={{ display: "grid", gap: 8 }}>
+                  {effectiveItems.map((item, index) => (
+                    <div
+                      key={`${item.productId}-${index}`}
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "1fr 84px auto",
+                        gap: 8,
+                        alignItems: "center",
+                      }}
+                    >
+                      <select
+                        className="of-select"
+                        aria-label={`Product ${index + 1}`}
+                        value={item.productId}
+                        disabled={submitting}
+                        onChange={(e) => updateItem(index, "productId", e.target.value)}
+                      >
+                        {availableCatalog.map((product) => (
+                          <option key={product.productId} value={product.productId}>
+                            {product.name} — ₹{product.unitPrice.toLocaleString("en-IN")} (
+                            {typeof product.availableStock === "number"
+                              ? `${product.availableStock} in stock`
+                              : "stock unknown"}
+                            )
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        className="of-input"
+                        aria-label={`Quantity ${index + 1}`}
+                        type="number"
+                        min="1"
+                        step="1"
+                        disabled={submitting}
+                        value={item.quantity}
+                        onChange={(e) => updateItem(index, "quantity", e.target.value)}
+                      />
+                      {effectiveItems.length > 1 && (
+                        <button
+                          type="button"
+                          className="of-icon-btn"
+                          onClick={() => removeItemRow(index)}
+                          disabled={submitting}
+                          aria-label="Remove item"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {productsLoading && availableCatalog.length === 0 ? (
-              <p className="muted loading-inline">Loading catalog from backend...</p>
-            ) : (
-              <div className="modal-items-list">
-                {effectiveItems.map((item, index) => (
-                  <div className="modal-item-row" key={`${item.productId}-${index}`}>
-                    <select
-                      aria-label={`Product ${index + 1}`}
-                      value={item.productId}
-                      disabled={submitting}
-                      onChange={(e) => updateItem(index, "productId", e.target.value)}
-                    >
-                      {availableCatalog.map((product) => (
-                        <option key={product.productId} value={product.productId}>
-                          {product.name} — ₹{product.unitPrice.toLocaleString("en-IN")} (
-                          {typeof product.availableStock === "number"
-                            ? `${product.availableStock} in stock`
-                            : "stock unknown"}
-                          )
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      aria-label={`Quantity ${index + 1}`}
-                      type="number"
-                      min="1"
-                      step="1"
-                      disabled={submitting}
-                      value={item.quantity}
-                      onChange={(e) => updateItem(index, "quantity", e.target.value)}
-                    />
-                    {effectiveItems.length > 1 && (
-                      <button
-                        type="button"
-                        className="icon-button remove-item-button"
-                        onClick={() => removeItemRow(index)}
-                        disabled={submitting}
-                        aria-label="Remove item"
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="calculated-total-box">
-              <span>Estimated total (INR) · Backend authoritative</span>
-              <strong>₹{calculatedTotal.toLocaleString("en-IN")}</strong>
+            <div
+              className="of-card"
+              style={{
+                padding: "12px 14px",
+                background: "#FAFAFA",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <span style={{ fontSize: 12.5, color: "#737373", fontWeight: 500 }}>
+                Estimated total (INR) · Backend authoritative
+              </span>
+              <strong style={{ fontSize: 16 }}>
+                ₹{calculatedTotal.toLocaleString("en-IN")}
+              </strong>
             </div>
 
             {exceedsLimit && (
-              <p className="limit-warning">
-                Note: Total exceeds the ₹{PAYMENT_TRANSACTION_LIMIT.toLocaleString("en-IN")}{" "}
-                simulated payment authorization limit and will trigger payment rejection and
-                inventory compensation.
-              </p>
+              <div className="of-alert warning">
+                <span>
+                  Total exceeds ₹{PAYMENT_TRANSACTION_LIMIT.toLocaleString("en-IN")} simulated
+                  payment limit and will trigger payment rejection and inventory compensation.
+                </span>
+              </div>
             )}
 
-            {error && <p className="form-error">{error}</p>}
+            {error && (
+              <div className="of-alert error">
+                <span>{error}</span>
+              </div>
+            )}
 
             <button
-              className="primary-button submit-button"
+              className="of-btn-primary"
               type="submit"
               disabled={submitting || availableCatalog.length === 0}
+              style={{ width: "100%", padding: "11px 16px" }}
             >
               {submitting ? "Submitting Order..." : "Create Order"}
             </button>
-            <p className="demo-note">
-              Idempotency-Key: <code>{idempotencyKey}</code> · Submitted to <code>POST /orders</code>.
-            </p>
-          </>
+            <div className="of-card-subtitle" style={{ fontSize: 11.5 }}>
+              Idempotency-Key: <span className="of-mono">{idempotencyKey}</span>
+            </div>
+          </div>
         )}
       </form>
     </div>

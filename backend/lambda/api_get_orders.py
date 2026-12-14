@@ -9,6 +9,7 @@ _LAMBDA_DIR = str(Path(__file__).resolve().parent)
 if _LAMBDA_DIR not in sys.path:
     sys.path.insert(0, _LAMBDA_DIR)
 
+from shared.auth import resolve_auth_context
 from shared.http import (
     extract_path_param,
     extract_query_params,
@@ -16,6 +17,7 @@ from shared.http import (
     sanitize_order,
 )
 from shared.repository import (
+    AuthenticationError,
     InvalidPaginationTokenError,
     RepositoryConfigurationError,
     RepositoryError,
@@ -44,15 +46,17 @@ def _safe_describe_workflow_status(execution_arn, workflow_client):
         return None
 
 
-def _handle_get_order(order_id, repo, workflow_client):
-    order = repo.get_order(order_id)
+def _handle_get_order(order_id, repo, workflow_client, owner_id):
+    order = repo.get_order(order_id, owner_id=owner_id)
     exec_meta = repo.get_execution_metadata(order_id)
     execution_arn = (order.get("executionArn") if order else None) or (
         exec_meta.get("executionArn") if exec_meta else None
     )
 
     if order is None:
-        if exec_meta and execution_arn:
+        # Ensure we don't expose another owner's order via exec_meta
+        unscoped_order = repo.get_order(order_id)
+        if unscoped_order is None and exec_meta and execution_arn:
             wf_status = _safe_describe_workflow_status(execution_arn, workflow_client) or "RUNNING"
             derived_order_status = (
                 "FAILED" if wf_status in ("FAILED", "TIMED_OUT", "ABORTED") else "PENDING"
@@ -85,7 +89,7 @@ def _handle_get_order(order_id, repo, workflow_client):
     )
 
 
-def _handle_list_orders(event, repo):
+def _handle_list_orders(event, repo, owner_id):
     query = extract_query_params(event)
 
     status_filter = query.get("status")
@@ -113,7 +117,9 @@ def _handle_list_orders(event, repo):
             return json_response(400, {"error": "nextToken must not be empty"})
 
     try:
-        page = repo.list_orders_page(status=status_filter, limit=limit, next_token=next_token)
+        page = repo.list_orders_page(
+            status=status_filter, limit=limit, next_token=next_token, owner_id=owner_id
+        )
     except InvalidPaginationTokenError:
         return json_response(400, {"error": "Invalid nextToken pagination cursor"})
 
@@ -135,13 +141,17 @@ def lambda_handler(event, context, repository=None, workflow_client=None):
     """Retrieve a single order by orderId or list persisted orders."""
     try:
         repo = repository if repository is not None else get_repository()
+        auth_ctx = resolve_auth_context(event, repository=repo)
+        owner_id = auth_ctx["userId"]
         path_params = event.get("pathParameters") if isinstance(event, dict) else None
         if isinstance(path_params, dict) and "orderId" in path_params:
             order_id = extract_path_param(event, "orderId")
             if order_id is None:
                 return json_response(400, {"error": "orderId must be a non-empty string"})
-            return _handle_get_order(order_id, repo, workflow_client)
-        return _handle_list_orders(event, repo)
+            return _handle_get_order(order_id, repo, workflow_client, owner_id)
+        return _handle_list_orders(event, repo, owner_id)
+    except AuthenticationError as exc:
+        return json_response(401, {"error": str(exc)})
     except (RepositoryConfigurationError, RepositoryError):
         LOGGER.exception("Repository failure in GET /orders")
         return json_response(503, {"error": "Order retrieval service is unavailable"})

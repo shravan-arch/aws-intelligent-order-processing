@@ -13,7 +13,7 @@ _LAMBDA_DIR = str(Path(__file__).resolve().parent)
 if _LAMBDA_DIR not in sys.path:
     sys.path.insert(0, _LAMBDA_DIR)
 
-from shared.catalog import INVENTORY
+from shared.catalog import INVENTORY, PRODUCT_CATALOG, compute_stock_status
 from shared.repository import IdempotencyConflictError, InsufficientStockError
 from shared.repository_factory import get_repository
 from shared.validation import (
@@ -54,7 +54,33 @@ def lambda_handler(event, context):
     if is_non_empty_string(order_id):
         clean_order_id = order_id.strip()
         try:
+            repo.ensure_catalog_inventory(aggregated_quantities.keys())
             reservation = repo.reserve_inventory(clean_order_id, aggregated_quantities)
+            if reservation["outcome"] == "RESERVED":
+                try:
+                    existing_order = repo.get_order(clean_order_id)
+                    owner_id = (
+                        existing_order.get("ownerId", "workspace-default")
+                        if existing_order
+                        else "workspace-default"
+                    )
+                    stock_map = repo.get_inventory(aggregated_quantities.keys())
+                    for pid, info in stock_map.items():
+                        avail = info.get("availableStock", 0)
+                        threshold = PRODUCT_CATALOG.get(pid, {}).get("lowStockThreshold", 5)
+                        if compute_stock_status(avail, threshold) != "IN_STOCK":
+                            name = PRODUCT_CATALOG.get(pid, {}).get("name", pid)
+                            repo.create_notification(
+                                owner_id=owner_id,
+                                event_type="LOW_STOCK",
+                                title=f"Low stock alert: {name}",
+                                message=f"{name} ({pid}) has {avail} units remaining after order {clean_order_id}.",
+                                severity="warning" if avail > 0 else "error",
+                                related_type="PRODUCT",
+                                related_id=pid,
+                            )
+                except Exception:  # noqa: BLE001
+                    pass
             return {
                 "status": "AVAILABLE",
                 "reservationStatus": reservation["outcome"],
@@ -80,6 +106,7 @@ def lambda_handler(event, context):
                 "storageBackend": repo.backend_name,
             }
 
+    repo.ensure_catalog_inventory(aggregated_quantities.keys())
     availability = repo.check_availability(aggregated_quantities)
     if not availability["available"]:
         return {

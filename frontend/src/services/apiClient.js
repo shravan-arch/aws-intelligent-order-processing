@@ -10,6 +10,7 @@ export class ApiError extends Error {
 
 function resolveStatusCodeName(status) {
   if (status === 400) return "VALIDATION_ERROR";
+  if (status === 401) return "UNAUTHORIZED";
   if (status === 404) return "NOT_FOUND";
   if (status === 409) return "CONFLICT";
   if (status === 502) return "WORKFLOW_START_FAILED";
@@ -35,8 +36,18 @@ export function isExplicitMockModeEnabled() {
 export function createApiClient({
   baseUrl = getEnvApiBaseUrl(),
   fetchFn = globalThis.fetch,
+  getToken = null,
+  onUnauthorized = null,
 } = {}) {
-  const normalizedBaseUrl = typeof baseUrl === "string" ? baseUrl.trim().replace(/\/+$/, "") : "";
+  const normalizedBaseUrl =
+    typeof baseUrl === "string" ? baseUrl.trim().replace(/\/+$/, "") : "";
+  let tokenProvider = typeof getToken === "function" ? getToken : null;
+  let unauthorizedHandler = typeof onUnauthorized === "function" ? onUnauthorized : null;
+
+  function setAuthHandlers({ getToken: nextGetToken, onUnauthorized: nextOnUnauth } = {}) {
+    tokenProvider = typeof nextGetToken === "function" ? nextGetToken : null;
+    unauthorizedHandler = typeof nextOnUnauth === "function" ? nextOnUnauth : null;
+  }
 
   async function request(path, { method = "GET", body = undefined, headers = {} } = {}) {
     if (!normalizedBaseUrl) {
@@ -58,6 +69,11 @@ export function createApiClient({
       Accept: "application/json",
       ...headers,
     };
+
+    const token = tokenProvider ? tokenProvider() : null;
+    if (typeof token === "string" && token.trim() && !requestHeaders.Authorization) {
+      requestHeaders.Authorization = `Bearer ${token.trim()}`;
+    }
 
     const options = { method, headers: requestHeaders };
     if (body !== undefined) {
@@ -98,6 +114,9 @@ export function createApiClient({
     }
 
     if (!response.ok) {
+      if (response.status === 401 && unauthorizedHandler && !path.startsWith("/auth/")) {
+        unauthorizedHandler();
+      }
       const serverMessage =
         (parsed && typeof parsed.error === "string" && parsed.error) ||
         (parsed && typeof parsed.reason === "string" && parsed.reason) ||
@@ -119,6 +138,7 @@ export function createApiClient({
     return parsed;
   }
 
+  // Products & Inventory
   async function fetchProducts() {
     const data = await request("/products", { method: "GET" });
     if (!Array.isArray(data.products)) {
@@ -130,6 +150,18 @@ export function createApiClient({
     return data;
   }
 
+  async function fetchProductDetails(productId) {
+    return request(`/products/${encodeURIComponent(productId)}`, { method: "GET" });
+  }
+
+  async function adjustProductStock(productId, { delta, reason }) {
+    return request(`/products/${encodeURIComponent(productId)}/adjust-stock`, {
+      method: "POST",
+      body: { delta, reason },
+    });
+  }
+
+  // Orders
   async function createOrder(orderPayload, { idempotencyKey } = {}) {
     const headers = {};
     if (typeof idempotencyKey === "string" && idempotencyKey.trim()) {
@@ -188,12 +220,126 @@ export function createApiClient({
     return data.order;
   }
 
+  // Customers
+  async function fetchCustomers() {
+    return request("/customers", { method: "GET" });
+  }
+
+  async function fetchCustomerDetails(customerId) {
+    return request(`/customers/${encodeURIComponent(customerId)}`, { method: "GET" });
+  }
+
+  async function createCustomer(customerPayload) {
+    return request("/customers", { method: "POST", body: customerPayload });
+  }
+
+  async function updateCustomer(customerId, customerPayload) {
+    return request(`/customers/${encodeURIComponent(customerId)}`, {
+      method: "PUT",
+      body: customerPayload,
+    });
+  }
+
+  // Notifications & Activity Log
+  async function fetchNotifications({ unreadOnly = false, limit = 50 } = {}) {
+    const params = new URLSearchParams();
+    if (unreadOnly) params.set("unreadOnly", "true");
+    if (limit) params.set("limit", String(limit));
+    const q = params.toString();
+    return request(q ? `/notifications?${q}` : "/notifications", { method: "GET" });
+  }
+
+  async function markNotificationRead(notificationId) {
+    return request(`/notifications/${encodeURIComponent(notificationId)}/read`, {
+      method: "POST",
+      body: {},
+    });
+  }
+
+  async function markAllNotificationsRead() {
+    return request("/notifications/read-all", { method: "POST", body: {} });
+  }
+
+  async function fetchActivity({ eventType = "", limit = 100 } = {}) {
+    const params = new URLSearchParams();
+    if (eventType) params.set("eventType", eventType);
+    if (limit) params.set("limit", String(limit));
+    const q = params.toString();
+    return request(q ? `/activity?${q}` : "/activity", { method: "GET" });
+  }
+
+  // Auth, Profile & Settings
+  async function registerUser({ name, email, password, remember = true }) {
+    return request("/auth/register", {
+      method: "POST",
+      body: { name, email, password, remember },
+    });
+  }
+
+  async function loginUser({ email, password, remember = true }) {
+    return request("/auth/login", {
+      method: "POST",
+      body: { email, password, remember },
+    });
+  }
+
+  async function logoutUser() {
+    return request("/auth/logout", { method: "POST", body: {} });
+  }
+
+  async function fetchCurrentUser() {
+    return request("/auth/me", { method: "GET" });
+  }
+
+  async function fetchProfile() {
+    return request("/profile", { method: "GET" });
+  }
+
+  async function updateProfile(profileUpdates) {
+    return request("/profile", { method: "PUT", body: profileUpdates });
+  }
+
+  async function updatePassword({ currentPassword, newPassword }) {
+    return request("/profile/password", {
+      method: "POST",
+      body: { currentPassword, newPassword },
+    });
+  }
+
+  async function fetchSettings() {
+    return request("/settings", { method: "GET" });
+  }
+
+  async function updateSettings(settingsUpdates) {
+    return request("/settings", { method: "PUT", body: settingsUpdates });
+  }
+
   return {
     baseUrl: normalizedBaseUrl,
+    setAuthHandlers,
     fetchProducts,
+    fetchProductDetails,
+    adjustProductStock,
     createOrder,
     fetchOrders,
     fetchOrderById,
+    fetchCustomers,
+    fetchCustomerDetails,
+    createCustomer,
+    updateCustomer,
+    fetchNotifications,
+    markNotificationRead,
+    markAllNotificationsRead,
+    fetchActivity,
+    registerUser,
+    loginUser,
+    logoutUser,
+    fetchCurrentUser,
+    fetchProfile,
+    updateProfile,
+    updatePassword,
+    fetchSettings,
+    updateSettings,
   };
 }
 

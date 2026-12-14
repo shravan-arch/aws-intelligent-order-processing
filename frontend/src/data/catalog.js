@@ -2,11 +2,56 @@ export const CURRENCY = "INR";
 export const PAYMENT_TRANSACTION_LIMIT = 100000;
 
 export const PRODUCT_CATALOG = [
-  { productId: "LAPTOP001", name: "Laptop", unitPrice: 65000, initialStock: 10 },
-  { productId: "MONITOR001", name: "Monitor", unitPrice: 18000, initialStock: 5 },
-  { productId: "KEYBOARD001", name: "Keyboard", unitPrice: 3500, initialStock: 15 },
-  { productId: "HEADPHONE001", name: "Headphones", unitPrice: 4500, initialStock: 20 },
-  { productId: "MOUSE001", name: "Mouse", unitPrice: 1200, initialStock: 25 },
+  {
+    productId: "LAPTOP001",
+    name: "Laptop",
+    category: "Computing",
+    description: "14-inch business ultrabook with 16GB RAM and 512GB NVMe SSD.",
+    imageUrl: "/products/laptop.svg",
+    unitPrice: 65000,
+    initialStock: 10,
+    lowStockThreshold: 4,
+  },
+  {
+    productId: "MONITOR001",
+    name: "Monitor",
+    category: "Displays",
+    description: "27-inch 4K IPS workstation monitor with USB-C docking.",
+    imageUrl: "/products/monitor.svg",
+    unitPrice: 18000,
+    initialStock: 5,
+    lowStockThreshold: 3,
+  },
+  {
+    productId: "KEYBOARD001",
+    name: "Keyboard",
+    category: "Peripherals",
+    description: "Mechanical wireless keyboard with tactile low-profile switches.",
+    imageUrl: "/products/keyboard.svg",
+    unitPrice: 3500,
+    initialStock: 15,
+    lowStockThreshold: 5,
+  },
+  {
+    productId: "HEADPHONE001",
+    name: "Headphones",
+    category: "Audio",
+    description: "Active noise-cancelling studio headset for distributed teams.",
+    imageUrl: "/products/headphones.svg",
+    unitPrice: 4500,
+    initialStock: 20,
+    lowStockThreshold: 5,
+  },
+  {
+    productId: "MOUSE001",
+    name: "Mouse",
+    category: "Peripherals",
+    description: "Ergonomic precision wireless mouse with dual-mode connectivity.",
+    imageUrl: "/products/mouse.svg",
+    unitPrice: 1200,
+    initialStock: 25,
+    lowStockThreshold: 6,
+  },
 ];
 
 const PRODUCT_MAP = Object.fromEntries(

@@ -539,12 +539,13 @@ class ApiAndTemplateTests(unittest.TestCase):
         self.assertNotRegex(raw, r"arn:aws:[a-z0-9-]+:[a-z0-9-]*:\d{12}:")
         self.assertNotIn("AKIA", raw)
 
-        # All 4 DynamoDB tables and exact key schemas
+        # All DynamoDB tables and exact key schemas
         for table_name, pk, sk in [
             ("OrdersTable:", "orderId", "recordType"),
             ("InventoryTable:", "productId", "warehouseId"),
             ("PaymentsTable:", "transactionId", "orderId"),
             ("IdempotencyTable:", "idempotencyKey", "scope"),
+            ("AppDataTable:", "pk", "sk"),
         ]:
             self.assertIn(table_name, raw)
             self.assertIn(f"AttributeName: {pk}", raw)
@@ -556,7 +557,7 @@ class ApiAndTemplateTests(unittest.TestCase):
 
         # Verify every Handler declared in template.yaml maps to an existing module + lambda_handler
         handlers = re.findall(r"Handler:\s*([a-zA-Z0-9_]+)\.([a-zA-Z0-9_]+)", raw)
-        self.assertEqual(len(handlers), 9)  # 6 Saga + 3 API handlers
+        self.assertEqual(len(handlers), 14)  # 6 Saga + 8 API handlers
         for module_name, fn_name in handlers:
             module_path = LAMBDA_DIR / f"{module_name}.py"
             self.assertTrue(module_path.exists(), f"Missing Lambda file: {module_path}")

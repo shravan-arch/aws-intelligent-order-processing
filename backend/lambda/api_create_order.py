@@ -8,8 +8,10 @@ _LAMBDA_DIR = str(Path(__file__).resolve().parent)
 if _LAMBDA_DIR not in sys.path:
     sys.path.insert(0, _LAMBDA_DIR)
 
+from shared.auth import resolve_auth_context
 from shared.http import derive_workflow_status, json_response, parse_json_body
 from shared.repository import (
+    AuthenticationError,
     RepositoryConfigurationError,
     RepositoryError,
     compute_request_hash,
@@ -55,8 +57,18 @@ def lambda_handler(event, context, repository=None, workflow_client=None):
 
     try:
         repo = repository if repository is not None else get_repository()
+        auth_ctx = resolve_auth_context(event, repository=repo)
+        owner_id = auth_ctx["userId"]
         existing = repo.get_order(order_id)
         if existing is not None:
+            if existing.get("ownerId", "workspace-default") != owner_id:
+                return json_response(
+                    409,
+                    {
+                        "error": "Order ID is unavailable",
+                        "orderId": order_id,
+                    },
+                )
             if existing.get("requestHash") != request_hash:
                 return json_response(
                     409,
@@ -87,6 +99,7 @@ def lambda_handler(event, context, repository=None, workflow_client=None):
             "orderId": order_id,
             "customerId": validation["customerId"],
             "items": validation["items"],
+            "ownerId": owner_id,
         }
         if validation.get("customerName"):
             workflow_input["customerName"] = validation["customerName"]
@@ -146,6 +159,8 @@ def lambda_handler(event, context, repository=None, workflow_client=None):
                 "orderId": order_id,
             },
         )
+    except AuthenticationError as exc:
+        return json_response(401, {"error": str(exc)})
     except WorkflowConfigurationError:
         LOGGER.exception("Workflow service misconfigured for POST /orders")
         return json_response(503, {"error": "Order workflow service is unavailable"})

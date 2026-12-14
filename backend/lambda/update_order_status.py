@@ -66,6 +66,87 @@ def lambda_handler(event, context):
             clean_status,
             details=details if details else None,
         )
+        try:
+            owner_id = updated.get("ownerId", "workspace-default")
+            if clean_status == "COMPLETED":
+                repo.create_notification(
+                    owner_id=owner_id,
+                    event_type="ORDER_COMPLETED",
+                    title=f"Order {clean_order_id} completed",
+                    message=f"Payment authorized and order {clean_order_id} completed (₹{updated.get('totalAmount', 0):,}).",
+                    severity="success",
+                    related_type="ORDER",
+                    related_id=clean_order_id,
+                )
+                repo.record_activity(
+                    owner_id=owner_id,
+                    event_type="ORDER_COMPLETED",
+                    actor_id="saga-workflow",
+                    actor_label="OrderFlow Saga",
+                    summary=f"Order {clean_order_id} completed",
+                    related_type="ORDER",
+                    related_id=clean_order_id,
+                )
+            elif clean_status == "PAYMENT_REJECTED":
+                repo.create_notification(
+                    owner_id=owner_id,
+                    event_type="PAYMENT_REJECTED",
+                    title=f"Payment rejected for {clean_order_id}",
+                    message=f"Payment authorization failed for order {clean_order_id}; reserved inventory was released.",
+                    severity="error",
+                    related_type="ORDER",
+                    related_id=clean_order_id,
+                )
+                repo.record_activity(
+                    owner_id=owner_id,
+                    event_type="PAYMENT_REJECTED",
+                    actor_id="saga-workflow",
+                    actor_label="OrderFlow Saga",
+                    summary=f"Payment rejected for {clean_order_id} and inventory compensated",
+                    related_type="ORDER",
+                    related_id=clean_order_id,
+                )
+            elif clean_status == "OUT_OF_STOCK":
+                repo.create_notification(
+                    owner_id=owner_id,
+                    event_type="INSUFFICIENT_STOCK",
+                    title=f"Insufficient stock for {clean_order_id}",
+                    message=f"Order {clean_order_id} could not reserve requested inventory.",
+                    severity="warning",
+                    related_type="ORDER",
+                    related_id=clean_order_id,
+                )
+                repo.record_activity(
+                    owner_id=owner_id,
+                    event_type="ORDER_FAILED",
+                    actor_id="saga-workflow",
+                    actor_label="OrderFlow Saga",
+                    summary=f"Order {clean_order_id} failed due to insufficient inventory",
+                    related_type="ORDER",
+                    related_id=clean_order_id,
+                )
+            elif clean_status in ("FAILED", "REJECTED"):
+                repo.create_notification(
+                    owner_id=owner_id,
+                    event_type="WORKFLOW_FAILURE",
+                    title=f"Workflow failed for {clean_order_id}",
+                    message=f"Order {clean_order_id} ended with status {clean_status}.",
+                    severity="error",
+                    related_type="ORDER",
+                    related_id=clean_order_id,
+                )
+                repo.record_activity(
+                    owner_id=owner_id,
+                    event_type="WORKFLOW_FAILURE",
+                    actor_id="saga-workflow",
+                    actor_label="OrderFlow Saga",
+                    summary=f"Order {clean_order_id} failed with status {clean_status}",
+                    related_type="ORDER",
+                    related_id=clean_order_id,
+                )
+        except Exception:  # noqa: BLE001
+            pass
+
         return {
             "status": "UPDATED",
             "orderId": clean_order_id,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, RefreshCw } from "lucide-react";
+import { SkeletonLines, WorkflowStageIndicator } from "../components/VisualAssets";
 import { getProductById } from "../data/catalog";
 import {
   formatOrderDateTime,
@@ -93,24 +94,29 @@ export default function OrderDetailsPage({ api, products, onOrderUpdated }) {
 
   if (loading && !order) {
     return (
-      <section className="content-card">
-        <button type="button" className="text-button" onClick={() => navigate("/orders")}>
+      <section className="of-card">
+        <button type="button" className="of-btn-ghost" onClick={() => navigate("/orders")}>
           <ArrowLeft size={15} /> Back to Orders
         </button>
-        <p className="empty-state">Loading order {decodedOrderId}...</p>
+        <div style={{ marginTop: 18 }}>
+          <p className="of-card-subtitle" style={{ marginBottom: 14 }}>
+            Loading order {decodedOrderId}...
+          </p>
+          <SkeletonLines rows={4} />
+        </div>
       </section>
     );
   }
 
   if (error && !order) {
     return (
-      <section className="content-card">
-        <button type="button" className="text-button" onClick={() => navigate("/orders")}>
+      <section className="of-card">
+        <button type="button" className="of-btn-ghost" onClick={() => navigate("/orders")}>
           <ArrowLeft size={15} /> Back to Orders
         </button>
-        <div className="banner-error" style={{ marginTop: "16px" }}>
+        <div className="of-alert error" style={{ marginTop: 16 }}>
           <span>{error}</span>
-          <button type="button" className="text-button" onClick={loadOrder}>
+          <button type="button" className="of-btn-ghost" onClick={loadOrder}>
             <RefreshCw size={14} /> Retry
           </button>
         </div>
@@ -124,135 +130,154 @@ export default function OrderDetailsPage({ api, products, onOrderUpdated }) {
   const history = Array.isArray(order.history) ? order.history : [];
 
   return (
-    <div className="details-stack">
-      <section className="content-card">
-        <div className="section-heading">
+    <div className="of-form-grid" style={{ gap: 18 }}>
+      <section className="of-card">
+        <div className="of-card-header">
           <div>
-            <button type="button" className="text-button" onClick={() => navigate("/orders")}>
+            <button type="button" className="of-btn-ghost" onClick={() => navigate("/orders")}>
               <ArrowLeft size={15} /> Back to Orders
             </button>
-            <h2 className="details-title">{order.orderId}</h2>
-            <p>
+            <h2 style={{ fontSize: 20, marginTop: 8 }}>{order.orderId}</h2>
+            <p className="of-card-subtitle">
               {shouldPoll
                 ? "Workflow active — polling GET /orders/{orderId} every 3.5s"
                 : "Workflow reached terminal state"}
             </p>
+            <div style={{ marginTop: 8 }}>
+              <WorkflowStageIndicator status={order.status} />
+            </div>
           </div>
-          <div className="heading-actions">
-            <span className={`status ${getStatusBadgeClass(order.status)}`}>
+          <div className="of-header-actions">
+            <span className={`of-badge ${getStatusBadgeClass(order.status)}`}>
               {formatStatusLabel(order.status)}
             </span>
             {order.workflowStatus && (
-              <span className={`status ${getStatusBadgeClass(order.workflowStatus)}`}>
+              <span className={`of-badge ${getStatusBadgeClass(order.workflowStatus)}`}>
                 Workflow: {order.workflowStatus}
               </span>
             )}
-            <button type="button" className="secondary-button" onClick={loadOrder} disabled={loading}>
-              <RefreshCw size={14} className={loading ? "spin" : ""} /> Refresh
+            <button
+              type="button"
+              className="of-btn-secondary"
+              onClick={loadOrder}
+              disabled={loading}
+            >
+              <RefreshCw size={14} className={loading ? "of-spin" : ""} /> Refresh
             </button>
           </div>
         </div>
 
-        {pollWarning && <p className="limit-warning">{pollWarning}</p>}
+        {pollWarning && (
+          <div className="of-alert warning" style={{ marginBottom: 16 }}>
+            <span>{pollWarning}</span>
+          </div>
+        )}
 
-        <div className="details-grid">
-          <div className="detail-panel">
-            <h3>Customer & Timestamps</h3>
-            <dl className="detail-list">
-              <div>
-                <dt>Customer ID</dt>
-                <dd>{order.customerId || "—"}</dd>
+        <div className="of-kpi-grid-3">
+          <div className="of-card" style={{ background: "#FAFAFA", padding: 16 }}>
+            <h3 className="of-card-title" style={{ marginBottom: 12 }}>
+              Customer & Timestamps
+            </h3>
+            <div style={{ display: "grid", gap: 8, fontSize: 13 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                <span style={{ color: "#737373" }}>Customer ID</span>
+                <strong>{order.customerId || "—"}</strong>
               </div>
-              <div>
-                <dt>Customer Name</dt>
-                <dd>{order.customerName || "—"}</dd>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                <span style={{ color: "#737373" }}>Customer Name</span>
+                <strong>{order.customerName || "—"}</strong>
               </div>
-              <div>
-                <dt>Created At</dt>
-                <dd>{formatOrderDateTime(order.createdAt)}</dd>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                <span style={{ color: "#737373" }}>Created</span>
+                <span>{formatOrderDateTime(order.createdAt)}</span>
               </div>
-              <div>
-                <dt>Updated At</dt>
-                <dd>{formatOrderDateTime(order.updatedAt)}</dd>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                <span style={{ color: "#737373" }}>Updated</span>
+                <span>{formatOrderDateTime(order.updatedAt)}</span>
               </div>
-            </dl>
+            </div>
           </div>
 
-          <div className="detail-panel">
-            <h3>Order & Workflow Summary</h3>
-            <dl className="detail-list">
-              <div>
-                <dt>Total Amount</dt>
-                <dd>
+          <div className="of-card" style={{ background: "#FAFAFA", padding: 16 }}>
+            <h3 className="of-card-title" style={{ marginBottom: 12 }}>
+              Order & Workflow Reference
+            </h3>
+            <div style={{ display: "grid", gap: 8, fontSize: 13 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                <span style={{ color: "#737373" }}>Total Amount</span>
+                <strong>
                   {typeof order.totalAmount === "number"
                     ? `₹${order.totalAmount.toLocaleString("en-IN")} ${order.currency || "INR"}`
                     : "Pending calculation"}
-                </dd>
+                </strong>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                <span style={{ color: "#737373" }}>Workflow Status</span>
+                <strong>{order.workflowStatus || "UNKNOWN"}</strong>
               </div>
               <div>
-                <dt>Workflow Status</dt>
-                <dd>{order.workflowStatus || "UNKNOWN"}</dd>
+                <span style={{ color: "#737373", display: "block", marginBottom: 2 }}>
+                  Execution Reference
+                </span>
+                <span className="of-mono">{order.executionArn || "Not recorded"}</span>
               </div>
-              <div>
-                <dt>Execution ARN</dt>
-                <dd className="mono-wrap">{order.executionArn || "Not recorded"}</dd>
-              </div>
-            </dl>
+            </div>
           </div>
 
-          <div className="detail-panel">
-            <h3>Payment Summary</h3>
+          <div className="of-card" style={{ background: "#FAFAFA", padding: 16 }}>
+            <h3 className="of-card-title" style={{ marginBottom: 12 }}>
+              Payment Summary
+            </h3>
             {order.payment ? (
-              <dl className="detail-list">
-                <div>
-                  <dt>Transaction ID</dt>
-                  <dd className="mono-wrap">{order.payment.transactionId || "—"}</dd>
+              <div style={{ display: "grid", gap: 8, fontSize: 13 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <span style={{ color: "#737373" }}>Transaction ID</span>
+                  <span className="of-mono">{order.payment.transactionId || "—"}</span>
                 </div>
-                <div>
-                  <dt>Status</dt>
-                  <dd>{order.payment.status}</dd>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <span style={{ color: "#737373" }}>Status</span>
+                  <strong>{order.payment.status}</strong>
                 </div>
-                <div>
-                  <dt>Amount</dt>
-                  <dd>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <span style={{ color: "#737373" }}>Amount</span>
+                  <strong>
                     ₹{Number(order.payment.amount || 0).toLocaleString("en-IN")}{" "}
                     {order.payment.currency || "INR"}
-                  </dd>
+                  </strong>
                 </div>
-                <div>
-                  <dt>Mode</dt>
-                  <dd>{order.payment.simulated ? "Simulated authorization" : "Standard"}</dd>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <span style={{ color: "#737373" }}>Mode</span>
+                  <span>{order.payment.simulated ? "Simulated authorization" : "Standard"}</span>
                 </div>
                 {order.payment.reason && (
-                  <div>
-                    <dt>Reason</dt>
-                    <dd>{order.payment.reason}</dd>
+                  <div style={{ color: "#DC2626", fontSize: 12 }}>
+                    Reason: {order.payment.reason}
                   </div>
                 )}
-              </dl>
+              </div>
             ) : (
-              <p className="muted">No payment transaction recorded yet.</p>
+              <p className="of-card-subtitle">No payment transaction recorded yet.</p>
             )}
           </div>
         </div>
       </section>
 
-      <section className="content-card">
-        <div className="section-heading">
+      <section className="of-card">
+        <div className="of-card-header">
           <div>
             <h2>Order Items</h2>
-            <p>Line items and quantities persisted with this order</p>
+            <p className="of-card-subtitle">Line items and quantities persisted with this order</p>
           </div>
         </div>
-        <div className="table-wrap">
-          <table>
+        <div className="of-table-wrap">
+          <table className="of-table">
             <thead>
               <tr>
                 <th>SKU</th>
-                <th>PRODUCT</th>
-                <th>QUANTITY</th>
-                <th>UNIT PRICE</th>
-                <th>LINE TOTAL</th>
+                <th>Product</th>
+                <th>Quantity</th>
+                <th>Unit Price</th>
+                <th>Line Total</th>
               </tr>
             </thead>
             <tbody>
@@ -263,8 +288,22 @@ export default function OrderDetailsPage({ api, products, onOrderUpdated }) {
                   typeof unitPrice === "number" ? unitPrice * Number(item.quantity || 0) : null;
                 return (
                   <tr key={`${item.productId}-${idx}`}>
-                    <td className="order-id">{item.productId}</td>
-                    <td>{product?.name || item.productId}</td>
+                    <td className="of-mono">{item.productId}</td>
+                    <td>
+                      <div className="of-product-cell">
+                        {product?.imageUrl && (
+                          <img
+                            src={product.imageUrl}
+                            alt={product.name}
+                            className="of-product-thumb"
+                            onError={(e) => {
+                              e.currentTarget.style.display = "none";
+                            }}
+                          />
+                        )}
+                        <strong>{product?.name || item.productId}</strong>
+                      </div>
+                    </td>
                     <td>{item.quantity}</td>
                     <td>
                       {typeof unitPrice === "number"
@@ -281,7 +320,7 @@ export default function OrderDetailsPage({ api, products, onOrderUpdated }) {
               })}
               {items.length === 0 && (
                 <tr>
-                  <td colSpan="5" className="empty-state">
+                  <td colSpan="5" className="of-empty-state">
                     Order items not yet persisted.
                   </td>
                 </tr>
@@ -291,21 +330,23 @@ export default function OrderDetailsPage({ api, products, onOrderUpdated }) {
         </div>
       </section>
 
-      <section className="content-card">
-        <div className="section-heading">
+      <section className="of-card">
+        <div className="of-card-header">
           <div>
-            <h2>Workflow & Status History</h2>
-            <p>Actual backend transitions recorded for this order</p>
+            <h2>Workflow & Status Timeline</h2>
+            <p className="of-card-subtitle">
+              Actual backend state transitions recorded for this order
+            </p>
           </div>
         </div>
         {history.length === 0 ? (
-          <p className="muted">No persisted status transitions recorded yet.</p>
+          <p className="of-card-subtitle">No persisted status transitions recorded yet.</p>
         ) : (
-          <div className="workflow-list">
+          <div className="of-timeline">
             {history.map((entry, idx) => (
-              <div className="workflow-step" key={`${entry.status}-${entry.timestamp}-${idx}`}>
-                <div className="step-number">{idx + 1}</div>
-                <div className="step-info">
+              <div className="of-timeline-item" key={`${entry.status}-${entry.timestamp}-${idx}`}>
+                <div className="of-timeline-step">{idx + 1}</div>
+                <div className="of-timeline-body">
                   <strong>{formatStatusLabel(entry.status)}</strong>
                   <span>
                     {formatOrderDateTime(entry.timestamp)}
@@ -314,7 +355,7 @@ export default function OrderDetailsPage({ api, products, onOrderUpdated }) {
                     {entry.details?.payload?.reason ? ` · ${entry.details.payload.reason}` : ""}
                   </span>
                 </div>
-                <span className={`status ${getStatusBadgeClass(entry.status)}`}>
+                <span className={`of-badge ${getStatusBadgeClass(entry.status)}`}>
                   {entry.status}
                 </span>
               </div>

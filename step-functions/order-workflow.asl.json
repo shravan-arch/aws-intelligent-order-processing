@@ -18,7 +18,8 @@
             "Lambda.ServiceException",
             "Lambda.AWSLambdaException",
             "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException"
+            "Lambda.TooManyRequestsException",
+            "TransientStorageError"
           ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
@@ -60,7 +61,8 @@
             "Lambda.ServiceException",
             "Lambda.AWSLambdaException",
             "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException"
+            "Lambda.TooManyRequestsException",
+            "TransientStorageError"
           ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
@@ -107,7 +109,8 @@
             "Lambda.ServiceException",
             "Lambda.AWSLambdaException",
             "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException"
+            "Lambda.TooManyRequestsException",
+            "TransientStorageError"
           ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
@@ -154,7 +157,8 @@
             "Lambda.ServiceException",
             "Lambda.AWSLambdaException",
             "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException"
+            "Lambda.TooManyRequestsException",
+            "TransientStorageError"
           ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
@@ -201,7 +205,8 @@
             "Lambda.ServiceException",
             "Lambda.AWSLambdaException",
             "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException"
+            "Lambda.TooManyRequestsException",
+            "TransientStorageError"
           ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
@@ -235,7 +240,8 @@
             "Lambda.ServiceException",
             "Lambda.AWSLambdaException",
             "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException"
+            "Lambda.TooManyRequestsException",
+            "TransientStorageError"
           ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
@@ -271,7 +277,8 @@
             "Lambda.ServiceException",
             "Lambda.AWSLambdaException",
             "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException"
+            "Lambda.TooManyRequestsException",
+            "TransientStorageError"
           ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
@@ -307,7 +314,8 @@
             "Lambda.ServiceException",
             "Lambda.AWSLambdaException",
             "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException"
+            "Lambda.TooManyRequestsException",
+            "TransientStorageError"
           ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
@@ -343,7 +351,8 @@
             "Lambda.ServiceException",
             "Lambda.AWSLambdaException",
             "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException"
+            "Lambda.TooManyRequestsException",
+            "TransientStorageError"
           ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
@@ -377,7 +386,8 @@
             "Lambda.ServiceException",
             "Lambda.AWSLambdaException",
             "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException"
+            "Lambda.TooManyRequestsException",
+            "TransientStorageError"
           ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
@@ -413,7 +423,8 @@
             "Lambda.ServiceException",
             "Lambda.AWSLambdaException",
             "Lambda.SdkClientException",
-            "Lambda.TooManyRequestsException"
+            "Lambda.TooManyRequestsException",
+            "TransientStorageError"
           ],
           "IntervalSeconds": 2,
           "MaxAttempts": 3,

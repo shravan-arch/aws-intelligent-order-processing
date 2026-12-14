@@ -7,42 +7,48 @@ export default function OrdersPage({
   products,
   search,
   statusFilter,
+  fromDate,
+  toDate,
   loading,
   loadingMore,
   error,
   hasMore,
   onSearchChange,
   onStatusFilterChange,
+  onFromDateChange,
+  onToDateChange,
   onRefresh,
   onLoadMore,
   onOpenCreateOrder,
   onSelectOrder,
 }) {
   return (
-    <section className="content-card">
-      <div className="section-heading">
+    <section className="of-card">
+      <div className="of-card-header">
         <div>
           <h2>Order Management</h2>
-          <p>Monitor, filter, and inspect persisted customer orders.</p>
+          <p className="of-card-subtitle">
+            Search, filter, paginate, and inspect persisted customer orders.
+          </p>
         </div>
-        <div className="heading-actions">
+        <div className="of-header-actions">
           <button
             type="button"
-            className="secondary-button"
+            className="of-btn-secondary"
             onClick={onRefresh}
             disabled={loading}
           >
-            <RefreshCw size={15} className={loading ? "spin" : ""} /> Refresh
+            <RefreshCw size={15} className={loading ? "of-spin" : ""} /> Refresh
           </button>
-          <button type="button" className="primary-button" onClick={onOpenCreateOrder}>
-            <Plus size={17} /> New Order
+          <button type="button" className="of-btn-primary" onClick={onOpenCreateOrder}>
+            <Plus size={16} /> New Order
           </button>
         </div>
       </div>
 
-      <div className="orders-toolbar">
-        <div className="search-box">
-          <Search size={18} />
+      <div className="of-toolbar">
+        <div className="of-search-field">
+          <Search size={16} />
           <input
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
@@ -51,7 +57,7 @@ export default function OrdersPage({
         </div>
         <select
           aria-label="Filter by status"
-          className="status-filter-select"
+          className="of-select"
           value={statusFilter}
           onChange={(e) => onStatusFilterChange(e.target.value)}
         >
@@ -62,12 +68,28 @@ export default function OrdersPage({
             </option>
           ))}
         </select>
+        <input
+          type="date"
+          aria-label="From date"
+          className="of-input"
+          value={fromDate}
+          onChange={(e) => onFromDateChange(e.target.value)}
+          title="Filter from date"
+        />
+        <input
+          type="date"
+          aria-label="To date"
+          className="of-input"
+          value={toDate}
+          onChange={(e) => onToDateChange(e.target.value)}
+          title="Filter to date"
+        />
       </div>
 
       {error && (
-        <div className="banner-error">
+        <div className="of-alert error" style={{ marginBottom: 16 }}>
           <span>{error}</span>
-          <button type="button" className="text-button" onClick={onRefresh}>
+          <button type="button" className="of-btn-ghost" onClick={onRefresh}>
             <RefreshCw size={14} /> Retry
           </button>
         </div>
@@ -87,10 +109,10 @@ export default function OrdersPage({
       />
 
       {hasMore && (
-        <div className="pagination-bar">
+        <div style={{ display: "flex", justifyContent: "center", marginTop: 18 }}>
           <button
             type="button"
-            className="secondary-button"
+            className="of-btn-secondary"
             onClick={onLoadMore}
             disabled={loadingMore}
           >

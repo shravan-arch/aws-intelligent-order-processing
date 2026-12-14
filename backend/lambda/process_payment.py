@@ -64,6 +64,27 @@ def lambda_handler(event, context):
             evaluator=_evaluate_simulated_payment,
         )
         result["storageBackend"] = repo.backend_name
+        if not result.get("idempotentReplay"):
+            try:
+                existing_order = repo.get_order(clean_order_id)
+                owner_id = (
+                    existing_order.get("ownerId", "workspace-default")
+                    if existing_order
+                    else "workspace-default"
+                )
+                repo.record_activity(
+                    owner_id=owner_id,
+                    event_type="PAYMENT_AUTHORIZED"
+                    if result.get("status") == "PAYMENT_SUCCESS"
+                    else "PAYMENT_REJECTED",
+                    actor_id="payment-simulator",
+                    actor_label="Simulated Payment Service",
+                    summary=f"Payment {result.get('status')} for {clean_order_id} ({result.get('transactionId')})",
+                    related_type="ORDER",
+                    related_id=clean_order_id,
+                )
+            except Exception:  # noqa: BLE001
+                pass
         return result
     except IdempotencyConflictError as exc:
         return {

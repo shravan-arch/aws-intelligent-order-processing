@@ -54,6 +54,8 @@ def lambda_handler(event, context):
     }
     if is_non_empty_string(event.get("customerName")):
         order_record["customerName"] = event["customerName"].strip()
+    if is_non_empty_string(event.get("ownerId")):
+        order_record["ownerId"] = event["ownerId"].strip()
 
     request_hash = compute_request_hash(
         {
@@ -90,6 +92,20 @@ def lambda_handler(event, context):
             "order": stored_order,
             "storageBackend": repo.backend_name,
         }
+
+    try:
+        owner_id = stored_order.get("ownerId", "workspace-default")
+        repo.record_activity(
+            owner_id=owner_id,
+            event_type="ORDER_CREATED",
+            actor_id=clean_customer_id,
+            actor_label=stored_order.get("customerName") or clean_customer_id,
+            summary=f"Order {clean_order_id} created (₹{authoritative_total:,} INR)",
+            related_type="ORDER",
+            related_id=clean_order_id,
+        )
+    except Exception:  # noqa: BLE001
+        pass
 
     return {
         "status": "CREATED",

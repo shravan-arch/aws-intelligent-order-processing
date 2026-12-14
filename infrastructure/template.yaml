@@ -18,6 +18,29 @@ Parameters:
     Type: String
     Default: '*'
     Description: Allowed CORS origin for the HTTP API.
+  AuthMode:
+    Type: String
+    Default: local
+    AllowedValues:
+      - local
+      - cognito
+    Description: Verified authentication mode (local for workshop sandbox, cognito JWT authorizer for commercial SaaS).
+  AuthRequired:
+    Type: String
+    Default: 'true'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: Enforce verified caller authentication on protected API routes.
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues:
+      - 7
+      - 14
+      - 30
+      - 90
+    Description: CloudWatch Logs retention period (days) for Lambda, API Gateway, and Step Functions.
 
 Globals:
   Function:
@@ -30,10 +53,13 @@ Globals:
     Environment:
       Variables:
         ORDERFLOW_STORAGE_BACKEND: dynamodb
+        ORDERFLOW_AUTH_MODE: !Ref AuthMode
+        ORDERFLOW_AUTH_REQUIRED: !Ref AuthRequired
         ORDERS_TABLE: !Ref OrdersTable
         INVENTORY_TABLE: !Ref InventoryTable
         PAYMENTS_TABLE: !Ref PaymentsTable
         IDEMPOTENCY_TABLE: !Ref IdempotencyTable
+        APP_DATA_TABLE: !Ref AppDataTable
 
 Resources:
   # ============================================================================
@@ -139,18 +165,137 @@ Resources:
         - AttributeName: scope
           KeyType: RANGE
 
+  AppDataTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-app-data-${EnvironmentName}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+
+  # ============================================================================
+  # CloudWatch Log Groups (Bounded Retention, Sandbox-Safe Cleanup)
+  # ============================================================================
+  StateMachineLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/vendedlogs/states/${AWS::StackName}-order-processing-${EnvironmentName}'
+      RetentionInDays: !Ref LogRetentionDays
+
+  HttpApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/apigateway/${AWS::StackName}-http-api-${EnvironmentName}'
+      RetentionInDays: !Ref LogRetentionDays
+
+  ValidateOrderLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-validate-order-${EnvironmentName}'
+      RetentionInDays: !Ref LogRetentionDays
+
+  CreateOrderLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-create-order-${EnvironmentName}'
+      RetentionInDays: !Ref LogRetentionDays
+
+  CheckInventoryLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-check-inventory-${EnvironmentName}'
+      RetentionInDays: !Ref LogRetentionDays
+
+  ReleaseInventoryLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-release-inventory-${EnvironmentName}'
+      RetentionInDays: !Ref LogRetentionDays
+
+  ProcessPaymentLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-process-payment-${EnvironmentName}'
+      RetentionInDays: !Ref LogRetentionDays
+
+  UpdateOrderStatusLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-update-order-status-${EnvironmentName}'
+      RetentionInDays: !Ref LogRetentionDays
+
+  GetProductsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-api-products-${EnvironmentName}'
+      RetentionInDays: !Ref LogRetentionDays
+
+  CustomersApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-api-customers-${EnvironmentName}'
+      RetentionInDays: !Ref LogRetentionDays
+
+  NotificationsApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-api-notifications-${EnvironmentName}'
+      RetentionInDays: !Ref LogRetentionDays
+
+  ActivityApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-api-activity-${EnvironmentName}'
+      RetentionInDays: !Ref LogRetentionDays
+
+  AuthApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-api-auth-${EnvironmentName}'
+      RetentionInDays: !Ref LogRetentionDays
+
+  AccountApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-api-account-${EnvironmentName}'
+      RetentionInDays: !Ref LogRetentionDays
+
+  CreateOrderApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-api-create-order-${EnvironmentName}'
+      RetentionInDays: !Ref LogRetentionDays
+
+  GetOrdersApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-api-get-orders-${EnvironmentName}'
+      RetentionInDays: !Ref LogRetentionDays
+
   # ============================================================================
   # Saga Workflow Lambda Functions
   # ============================================================================
   ValidateOrderFunction:
     Type: AWS::Serverless::Function
+    DependsOn: ValidateOrderLogGroup
     Properties:
+      FunctionName: !Sub '${AWS::StackName}-validate-order-${EnvironmentName}'
       Handler: validate_order.lambda_handler
       Description: Validates canonical order payload and computes catalog totalAmount.
 
   CreateOrderFunction:
     Type: AWS::Serverless::Function
+    DependsOn: CreateOrderLogGroup
     Properties:
+      FunctionName: !Sub '${AWS::StackName}-create-order-${EnvironmentName}'
       Handler: create_order.lambda_handler
       Description: Persists validated orders idempotently in Orders and Idempotency tables.
       Policies:
@@ -162,10 +307,16 @@ Resources:
               Resource:
                 - !GetAtt OrdersTable.Arn
                 - !GetAtt IdempotencyTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt AppDataTable.Arn
 
   CheckInventoryFunction:
     Type: AWS::Serverless::Function
+    DependsOn: CheckInventoryLogGroup
     Properties:
+      FunctionName: !Sub '${AWS::StackName}-check-inventory-${EnvironmentName}'
       Handler: check_inventory.lambda_handler
       Description: Atomically reserves product inventory via conditional transactions.
       Policies:
@@ -173,6 +324,7 @@ Resources:
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
+                - dynamodb:PutItem
                 - dynamodb:UpdateItem
               Resource: !GetAtt InventoryTable.Arn
             - Effect: Allow
@@ -180,10 +332,20 @@ Resources:
                 - dynamodb:GetItem
                 - dynamodb:PutItem
               Resource: !GetAtt IdempotencyTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt OrdersTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt AppDataTable.Arn
 
   ReleaseInventoryFunction:
     Type: AWS::Serverless::Function
+    DependsOn: ReleaseInventoryLogGroup
     Properties:
+      FunctionName: !Sub '${AWS::StackName}-release-inventory-${EnvironmentName}'
       Handler: release_inventory.lambda_handler
       Description: Releases reserved inventory once during Saga compensation.
       Policies:
@@ -191,14 +353,28 @@ Resources:
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
+                - dynamodb:PutItem
                 - dynamodb:UpdateItem
-              Resource:
-                - !GetAtt InventoryTable.Arn
-                - !GetAtt IdempotencyTable.Arn
+              Resource: !GetAtt InventoryTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt IdempotencyTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt OrdersTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt AppDataTable.Arn
 
   ProcessPaymentFunction:
     Type: AWS::Serverless::Function
+    DependsOn: ProcessPaymentLogGroup
     Properties:
+      FunctionName: !Sub '${AWS::StackName}-process-payment-${EnvironmentName}'
       Handler: process_payment.lambda_handler
       Timeout: 20
       Description: Executes simulated payment authorization with idempotent transaction records.
@@ -213,10 +389,20 @@ Resources:
                 - dynamodb:GetItem
                 - dynamodb:PutItem
               Resource: !GetAtt IdempotencyTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt OrdersTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt AppDataTable.Arn
 
   UpdateOrderStatusFunction:
     Type: AWS::Serverless::Function
+    DependsOn: UpdateOrderStatusLogGroup
     Properties:
+      FunctionName: !Sub '${AWS::StackName}-update-order-status-${EnvironmentName}'
       Handler: update_order_status.lambda_handler
       Description: Persists order status transitions and history entries.
       Policies:
@@ -225,6 +411,10 @@ Resources:
               Action:
                 - dynamodb:UpdateItem
               Resource: !GetAtt OrdersTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt AppDataTable.Arn
 
   # ============================================================================
   # Step Functions Saga State Machine
@@ -242,7 +432,25 @@ Resources:
         ReleaseInventoryLambdaArn: !GetAtt ReleaseInventoryFunction.Arn
         ProcessPaymentLambdaArn: !GetAtt ProcessPaymentFunction.Arn
         UpdateOrderStatusLambdaArn: !GetAtt UpdateOrderStatusFunction.Arn
+      Logging:
+        Level: ALL
+        IncludeExecutionData: false
+        Destinations:
+          - CloudWatchLogsLogGroup:
+              LogGroupArn: !GetAtt StateMachineLogGroup.Arn
       Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - logs:CreateLogDelivery
+                - logs:GetLogDelivery
+                - logs:UpdateLogDelivery
+                - logs:DeleteLogDelivery
+                - logs:ListLogDeliveries
+                - logs:PutResourcePolicy
+                - logs:DescribeResourcePolicies
+                - logs:DescribeLogGroups
+              Resource: '*'
         - LambdaInvokePolicy:
             FunctionName: !Ref ValidateOrderFunction
         - LambdaInvokePolicy:
@@ -263,12 +471,17 @@ Resources:
     Type: AWS::Serverless::HttpApi
     Properties:
       StageName: !Ref EnvironmentName
+      AccessLogSettings:
+        DestinationArn: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${HttpApiAccessLogGroup}'
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","requestTime":"$context.requestTime","httpMethod":"$context.httpMethod","routeKey":"$context.routeKey","status":"$context.status","responseLength":"$context.responseLength","integrationError":"$context.integrationErrorMessage"}'
       CorsConfiguration:
         AllowOrigins:
           - !Ref CorsAllowOrigin
         AllowMethods:
           - GET
           - POST
+          - PUT
+          - PATCH
           - OPTIONS
         AllowHeaders:
           - Content-Type
@@ -277,15 +490,26 @@ Resources:
 
   GetProductsFunction:
     Type: AWS::Serverless::Function
+    DependsOn: GetProductsLogGroup
     Properties:
+      FunctionName: !Sub '${AWS::StackName}-api-products-${EnvironmentName}'
       Handler: api_products.lambda_handler
-      Description: GET /products - returns canonical product catalogue with stock.
+      Description: Products & inventory catalog, details, and stock adjustment API.
       Policies:
         - Statement:
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:Query
+                - dynamodb:Scan
               Resource: !GetAtt InventoryTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+              Resource: !GetAtt AppDataTable.Arn
       Events:
         GetProductsRoute:
           Type: HttpApi
@@ -293,10 +517,214 @@ Resources:
             ApiId: !Ref OrderFlowHttpApi
             Path: /products
             Method: GET
+        GetProductDetailRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /products/{productId}
+            Method: GET
+        AdjustProductStockRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /products/{productId}/adjust-stock
+            Method: POST
+
+  CustomersApiFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: CustomersApiLogGroup
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-api-customers-${EnvironmentName}'
+      Handler: api_customers.lambda_handler
+      Description: Customer management API (list, create, view, update).
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:Query
+              Resource: !GetAtt AppDataTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:Scan
+              Resource: !GetAtt OrdersTable.Arn
+      Events:
+        ListCustomersRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /customers
+            Method: GET
+        CreateCustomerRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /customers
+            Method: POST
+        GetCustomerRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /customers/{customerId}
+            Method: GET
+        UpdateCustomerRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /customers/{customerId}
+            Method: PUT
+
+  NotificationsApiFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: NotificationsApiLogGroup
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-api-notifications-${EnvironmentName}'
+      Handler: api_notifications.lambda_handler
+      Description: Notifications listing and read-state management API.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:UpdateItem
+              Resource: !GetAtt AppDataTable.Arn
+      Events:
+        ListNotificationsRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /notifications
+            Method: GET
+        MarkNotificationReadRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /notifications/{notificationId}/read
+            Method: POST
+        MarkAllNotificationsReadRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /notifications/read-all
+            Method: POST
+
+  ActivityApiFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: ActivityApiLogGroup
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-api-activity-${EnvironmentName}'
+      Handler: api_activity.lambda_handler
+      Description: Operational audit activity log retrieval API.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+              Resource: !GetAtt AppDataTable.Arn
+      Events:
+        ListActivityRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /activity
+            Method: GET
+
+  AuthApiFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: AuthApiLogGroup
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-api-auth-${EnvironmentName}'
+      Handler: api_auth.lambda_handler
+      Description: Local development authentication and verified /auth/me session API.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt AppDataTable.Arn
+      Events:
+        AuthRegisterRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /auth/register
+            Method: POST
+        AuthLoginRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /auth/login
+            Method: POST
+        AuthLogoutRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /auth/logout
+            Method: POST
+        AuthMeRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /auth/me
+            Method: GET
+
+  AccountApiFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: AccountApiLogGroup
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-api-account-${EnvironmentName}'
+      Handler: api_account.lambda_handler
+      Description: User profile, password, and application settings API.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt AppDataTable.Arn
+      Events:
+        GetProfileRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /profile
+            Method: GET
+        UpdateProfileRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /profile
+            Method: PUT
+        UpdatePasswordRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /profile/password
+            Method: POST
+        GetSettingsRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /settings
+            Method: GET
+        UpdateSettingsRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /settings
+            Method: PUT
 
   CreateOrderApiFunction:
     Type: AWS::Serverless::Function
+    DependsOn: CreateOrderApiLogGroup
     Properties:
+      FunctionName: !Sub '${AWS::StackName}-api-create-order-${EnvironmentName}'
       Handler: api_create_order.lambda_handler
       Description: POST /orders - validates request, enforces idempotency, and starts Saga.
       Environment:
@@ -315,6 +743,10 @@ Resources:
               Resource: !GetAtt IdempotencyTable.Arn
             - Effect: Allow
               Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt AppDataTable.Arn
+            - Effect: Allow
+              Action:
                 - states:StartExecution
               Resource: !Ref OrderProcessingStateMachine
       Events:
@@ -327,7 +759,9 @@ Resources:
 
   GetOrdersApiFunction:
     Type: AWS::Serverless::Function
+    DependsOn: GetOrdersApiLogGroup
     Properties:
+      FunctionName: !Sub '${AWS::StackName}-api-get-orders-${EnvironmentName}'
       Handler: api_get_orders.lambda_handler
       Description: GET /orders and GET /orders/{orderId} - retrieves persisted orders and status.
       Environment:
@@ -347,6 +781,10 @@ Resources:
               Action:
                 - dynamodb:GetItem
               Resource: !GetAtt IdempotencyTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt AppDataTable.Arn
             - Effect: Allow
               Action:
                 - states:DescribeExecution
@@ -384,6 +822,9 @@ Outputs:
   IdempotencyTableName:
     Description: DynamoDB Idempotency table name.
     Value: !Ref IdempotencyTable
+  AppDataTableName:
+    Description: DynamoDB AppData table name for customers, notifications, activity, and account records.
+    Value: !Ref AppDataTable
   GetProductsFunctionArn:
     Description: ARN of the GET /products API Lambda function.
     Value: !GetAtt GetProductsFunction.Arn
@@ -393,3 +834,18 @@ Outputs:
   GetOrdersApiFunctionArn:
     Description: ARN of the GET /orders API Lambda function.
     Value: !GetAtt GetOrdersApiFunction.Arn
+  CustomersApiFunctionArn:
+    Description: ARN of the Customers API Lambda function.
+    Value: !GetAtt CustomersApiFunction.Arn
+  NotificationsApiFunctionArn:
+    Description: ARN of the Notifications API Lambda function.
+    Value: !GetAtt NotificationsApiFunction.Arn
+  ActivityApiFunctionArn:
+    Description: ARN of the Activity Log API Lambda function.
+    Value: !GetAtt ActivityApiFunction.Arn
+  AuthApiFunctionArn:
+    Description: ARN of the Authentication API Lambda function.
+    Value: !GetAtt AuthApiFunction.Arn
+  AccountApiFunctionArn:
+    Description: ARN of the Profile & Settings API Lambda function.
+    Value: !GetAtt AccountApiFunction.Arn

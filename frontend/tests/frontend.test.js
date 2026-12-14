@@ -11,8 +11,12 @@ import {
 import { startOrderPolling } from "../src/utils/orderPoller.js";
 import {
   computeDashboardMetrics,
+  computeInventoryOverview,
   computeOrderTimeline,
   computeStatusDistribution,
+  computeTopProducts,
+  exportOrdersToCsv,
+  filterOrdersByCriteria,
 } from "../src/utils/analytics.js";
 
 function mockResponse(status, body, { rawText = null } = {}) {
@@ -324,4 +328,139 @@ test("UI status badges, terminal states, and updated inventory checks reflect ba
     }),
     /exceeds available stock \(0\)/
   );
+});
+
+test("API client injects Bearer token, invokes onUnauthorized on 401, and calls new Phase 6 endpoints", async () => {
+  const calls = [];
+  let unauthorizedCount = 0;
+  let token = "tok-abc";
+
+  const client = createApiClient({
+    baseUrl: "http://127.0.0.1:8000",
+    getToken: () => token,
+    onUnauthorized: () => {
+      unauthorizedCount += 1;
+    },
+    fetchFn: async (url, opts) => {
+      calls.push({ url, opts });
+      if (url.endsWith("/products/KEYBOARD001/adjust-stock")) {
+        return mockResponse(200, {
+          product: { productId: "KEYBOARD001", availableStock: 20 },
+          movement: { delta: 5 },
+        });
+      }
+      if (url.endsWith("/customers") && opts.method === "POST") {
+        return mockResponse(201, { customer: { customerId: "CUST-NEW", name: "Nova" }, created: true });
+      }
+      if (url.endsWith("/notifications")) {
+        return mockResponse(200, { notifications: [], unreadCount: 0 });
+      }
+      if (url.endsWith("/notifications/NTF-1/read")) {
+        return mockResponse(200, { notification: { notificationId: "NTF-1", read: true } });
+      }
+      if (url.endsWith("/activity?eventType=ORDER_CREATED")) {
+        return mockResponse(200, { events: [], count: 0 });
+      }
+      if (url.endsWith("/auth/register")) {
+        return mockResponse(201, { token: "tok-new", user: { userId: "u1" } });
+      }
+      if (url.endsWith("/auth/login")) {
+        return mockResponse(200, { token: "tok-login", user: { userId: "u1" } });
+      }
+      if (url.endsWith("/profile") && opts.method === "PUT") {
+        return mockResponse(200, { profile: { name: "Updated Operator" } });
+      }
+      if (url.endsWith("/settings") && opts.method === "PUT") {
+        return mockResponse(200, { settings: { density: "compact" } });
+      }
+      if (url.endsWith("/customers") && opts.method === "GET") {
+        return mockResponse(401, { error: "Session expired" });
+      }
+      return mockResponse(200, {});
+    },
+  });
+
+  await client.adjustProductStock("KEYBOARD001", { delta: 5, reason: "Restock" });
+  await client.createCustomer({ customerId: "CUST-NEW", name: "Nova" });
+  await client.fetchNotifications();
+  await client.markNotificationRead("NTF-1");
+  await client.fetchActivity({ eventType: "ORDER_CREATED" });
+  await client.registerUser({ name: "Tester", email: "t@example.com", password: "Password123" });
+  await client.loginUser({ email: "t@example.com", password: "Password123" });
+  await client.updateProfile({ name: "Updated Operator" });
+  await client.updateSettings({ density: "compact" });
+
+  assert.equal(calls[0].opts.headers.Authorization, "Bearer tok-abc");
+
+  await assert.rejects(
+    () => client.fetchCustomers(),
+    (err) => err instanceof ApiError && err.status === 401
+  );
+  assert.equal(unauthorizedCount, 1);
+
+  token = "";
+  await client.fetchActivity();
+  assert.equal(calls.at(-1).opts.headers.Authorization, undefined);
+});
+
+test("Analytics filtering, top products, inventory overview, and CSV export use real order & product data", () => {
+  const products = [
+    { productId: "LAPTOP001", name: "Laptop", unitPrice: 65000, availableStock: 2, lowStockThreshold: 4 },
+    { productId: "MOUSE001", name: "Mouse", unitPrice: 1200, availableStock: 0, lowStockThreshold: 6 },
+    { productId: "KEYBOARD001", name: "Keyboard", unitPrice: 3500, availableStock: 15, lowStockThreshold: 5 },
+  ];
+  const orders = [
+    {
+      orderId: "ORD-10",
+      customerId: "CUST-1",
+      customerName: "Acme, Inc.",
+      items: [{ productId: "LAPTOP001", quantity: 1 }],
+      totalAmount: 65000,
+      currency: "INR",
+      status: "COMPLETED",
+      workflowStatus: "SUCCEEDED",
+      createdAt: "2026-12-10T10:00:00Z",
+    },
+    {
+      orderId: "ORD-11",
+      customerId: "CUST-2",
+      items: [{ productId: "KEYBOARD001", quantity: 3 }],
+      totalAmount: 10500,
+      currency: "INR",
+      status: "PAYMENT_REJECTED",
+      workflowStatus: "FAILED",
+      createdAt: "2026-12-12T10:00:00Z",
+    },
+  ];
+
+  const completedOnly = filterOrdersByCriteria(orders, {
+    status: "COMPLETED",
+    productId: "LAPTOP001",
+    fromDate: "2026-12-09",
+    toDate: "2026-12-11",
+  });
+  assert.equal(completedOnly.length, 1);
+  assert.equal(completedOnly[0].orderId, "ORD-10");
+
+  const metrics = computeDashboardMetrics(orders, products);
+  assert.equal(metrics.paymentSuccessRate, 50);
+  assert.equal(metrics.lowStockProducts, 2);
+
+  const topProducts = computeTopProducts(orders, products);
+  assert.equal(topProducts[0].productId, "KEYBOARD001");
+  assert.equal(topProducts[0].unitsOrdered, 3);
+  assert.equal(topProducts[0].revenue, 0);
+  assert.equal(topProducts[1].revenue, 65000);
+
+  const invOverview = computeInventoryOverview(products);
+  assert.equal(invOverview.totalSkus, 3);
+  assert.equal(invOverview.inStock, 1);
+  assert.equal(invOverview.lowStock, 1);
+  assert.equal(invOverview.outOfStock, 1);
+  assert.equal(invOverview.totalUnits, 17);
+
+  const csv = exportOrdersToCsv(orders, products);
+  assert.match(csv, /^Order ID,Customer ID,/);
+  assert.match(csv, /"Acme, Inc\."/);
+  assert.match(csv, /Laptop x1/);
 });
