@@ -1,0 +1,84 @@
+
+{
+  "Comment": "Intelligent Order Processing Workflow",
+  "StartAt": "ValidateOrder",
+  "States": {
+    "ValidateOrder": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "VALIDATE_ORDER_LAMBDA_ARN",
+        "Payload.$": "$"
+      },
+      "ResultPath": "$.validation",
+      "Next": "CheckValidation"
+    },
+    "CheckValidation": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.validation.Payload.status",
+          "StringEquals": "VALIDATED",
+          "Next": "CheckInventory"
+        }
+      ],
+      "Default": "OrderRejected"
+    },
+    "CheckInventory": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "CHECK_INVENTORY_LAMBDA_ARN",
+        "Payload.$": "$.validation.Payload"
+      },
+      "ResultPath": "$.inventory",
+      "Next": "CheckInventoryResult"
+    },
+    "CheckInventoryResult": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.inventory.Payload.status",
+          "StringEquals": "AVAILABLE",
+          "Next": "ProcessPayment"
+        }
+      ],
+      "Default": "OrderRejected"
+    },
+    "ProcessPayment": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "PROCESS_PAYMENT_LAMBDA_ARN",
+        "Payload.$": "$.validation.Payload"
+      },
+      "ResultPath": "$.payment",
+      "Next": "CheckPayment"
+    },
+    "CheckPayment": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.payment.Payload.status",
+          "StringEquals": "PAYMENT_SUCCESS",
+          "Next": "OrderConfirmed"
+        }
+      ],
+      "Default": "PaymentFailed"
+    },
+    "OrderConfirmed": {
+      "Type": "Succeed"
+    },
+    "OrderRejected": {
+      "Type": "Fail",
+      "Error": "OrderRejected",
+      "Cause": "Order validation or inventory check failed"
+    },
+    "PaymentFailed": {
+      "Type": "Fail",
+      "Error": "PaymentFailed",
+      "Cause": "Payment authorization was unsuccessful"
+    }
+  }
+}
+

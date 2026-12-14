@@ -1,0 +1,16 @@
+
+{
+  "orderId": "ORD001",
+  "customerId": "CUST001",
+  "items": [
+    {
+      "productId": "LAPTOP001",
+      "quantity": 2
+    },
+    {
+      "productId": "MOUSE001",
+      "quantity": 3
+    }
+  ],
+  "totalAmount": 2500
+}
