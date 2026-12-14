@@ -1,0 +1,395 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  OrderFlow - Intelligent Order Processing System.
+  Serverless architecture with HTTP API Gateway, AWS Lambda, Step Functions Saga,
+  and DynamoDB persistence.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+    Description: Deployment environment suffix.
+  CorsAllowOrigin:
+    Type: String
+    Default: '*'
+    Description: Allowed CORS origin for the HTTP API.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    CodeUri: ../backend/lambda/
+    Timeout: 15
+    MemorySize: 256
+    Architectures:
+      - x86_64
+    Environment:
+      Variables:
+        ORDERFLOW_STORAGE_BACKEND: dynamodb
+        ORDERS_TABLE: !Ref OrdersTable
+        INVENTORY_TABLE: !Ref InventoryTable
+        PAYMENTS_TABLE: !Ref PaymentsTable
+        IDEMPOTENCY_TABLE: !Ref IdempotencyTable
+
+Resources:
+  # ============================================================================
+  # DynamoDB Persistence Tables (Pay-Per-Request / Zero Idle Cost)
+  # ============================================================================
+  OrdersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-orders-${EnvironmentName}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: orderId
+          AttributeType: S
+        - AttributeName: recordType
+          AttributeType: S
+        - AttributeName: customerId
+          AttributeType: S
+        - AttributeName: createdAt
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: updatedAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: orderId
+          KeyType: HASH
+        - AttributeName: recordType
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: CustomerOrdersIndex
+          KeySchema:
+            - AttributeName: customerId
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: StatusOrdersIndex
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: updatedAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  InventoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-inventory-${EnvironmentName}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: productId
+          AttributeType: S
+        - AttributeName: warehouseId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: productId
+          KeyType: HASH
+        - AttributeName: warehouseId
+          KeyType: RANGE
+
+  PaymentsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-payments-${EnvironmentName}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: transactionId
+          AttributeType: S
+        - AttributeName: orderId
+          AttributeType: S
+        - AttributeName: createdAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: transactionId
+          KeyType: HASH
+        - AttributeName: orderId
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: OrderPaymentsIndex
+          KeySchema:
+            - AttributeName: orderId
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  IdempotencyTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-idempotency-${EnvironmentName}'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: idempotencyKey
+          AttributeType: S
+        - AttributeName: scope
+          AttributeType: S
+      KeySchema:
+        - AttributeName: idempotencyKey
+          KeyType: HASH
+        - AttributeName: scope
+          KeyType: RANGE
+
+  # ============================================================================
+  # Saga Workflow Lambda Functions
+  # ============================================================================
+  ValidateOrderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: validate_order.lambda_handler
+      Description: Validates canonical order payload and computes catalog totalAmount.
+
+  CreateOrderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: create_order.lambda_handler
+      Description: Persists validated orders idempotently in Orders and Idempotency tables.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+              Resource:
+                - !GetAtt OrdersTable.Arn
+                - !GetAtt IdempotencyTable.Arn
+
+  CheckInventoryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: check_inventory.lambda_handler
+      Description: Atomically reserves product inventory via conditional transactions.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt InventoryTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+              Resource: !GetAtt IdempotencyTable.Arn
+
+  ReleaseInventoryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: release_inventory.lambda_handler
+      Description: Releases reserved inventory once during Saga compensation.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource:
+                - !GetAtt InventoryTable.Arn
+                - !GetAtt IdempotencyTable.Arn
+
+  ProcessPaymentFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: process_payment.lambda_handler
+      Timeout: 20
+      Description: Executes simulated payment authorization with idempotent transaction records.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt PaymentsTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+              Resource: !GetAtt IdempotencyTable.Arn
+
+  UpdateOrderStatusFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: update_order_status.lambda_handler
+      Description: Persists order status transitions and history entries.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+              Resource: !GetAtt OrdersTable.Arn
+
+  # ============================================================================
+  # Step Functions Saga State Machine
+  # ============================================================================
+  OrderProcessingStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Name: !Sub '${AWS::StackName}-order-processing-${EnvironmentName}'
+      Type: STANDARD
+      DefinitionUri: ../step-functions/order-workflow.asl.json
+      DefinitionSubstitutions:
+        ValidateOrderLambdaArn: !GetAtt ValidateOrderFunction.Arn
+        CreateOrderLambdaArn: !GetAtt CreateOrderFunction.Arn
+        CheckInventoryLambdaArn: !GetAtt CheckInventoryFunction.Arn
+        ReleaseInventoryLambdaArn: !GetAtt ReleaseInventoryFunction.Arn
+        ProcessPaymentLambdaArn: !GetAtt ProcessPaymentFunction.Arn
+        UpdateOrderStatusLambdaArn: !GetAtt UpdateOrderStatusFunction.Arn
+      Policies:
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ValidateOrderFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref CreateOrderFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref CheckInventoryFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ReleaseInventoryFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ProcessPaymentFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref UpdateOrderStatusFunction
+
+  # ============================================================================
+  # API Gateway HTTP API & Route Handlers
+  # ============================================================================
+  OrderFlowHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref EnvironmentName
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref CorsAllowOrigin
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+          - Idempotency-Key
+
+  GetProductsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: api_products.lambda_handler
+      Description: GET /products - returns canonical product catalogue with stock.
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt InventoryTable.Arn
+      Events:
+        GetProductsRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /products
+            Method: GET
+
+  CreateOrderApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: api_create_order.lambda_handler
+      Description: POST /orders - validates request, enforces idempotency, and starts Saga.
+      Environment:
+        Variables:
+          STATE_MACHINE_ARN: !Ref OrderProcessingStateMachine
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt OrdersTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+              Resource: !GetAtt IdempotencyTable.Arn
+            - Effect: Allow
+              Action:
+                - states:StartExecution
+              Resource: !Ref OrderProcessingStateMachine
+      Events:
+        CreateOrderRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /orders
+            Method: POST
+
+  GetOrdersApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: api_get_orders.lambda_handler
+      Description: GET /orders and GET /orders/{orderId} - retrieves persisted orders and status.
+      Environment:
+        Variables:
+          STATE_MACHINE_ARN: !Ref OrderProcessingStateMachine
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:Scan
+              Resource:
+                - !GetAtt OrdersTable.Arn
+                - !Sub '${OrdersTable.Arn}/index/*'
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt IdempotencyTable.Arn
+            - Effect: Allow
+              Action:
+                - states:DescribeExecution
+              Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:${AWS::StackName}-order-processing-${EnvironmentName}:*'
+      Events:
+        ListOrdersRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /orders
+            Method: GET
+        GetOrderByIdRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrderFlowHttpApi
+            Path: /orders/{orderId}
+            Method: GET
+
+Outputs:
+  ApiUrl:
+    Description: Base URL of the OrderFlow HTTP API Gateway.
+    Value: !Sub 'https://${OrderFlowHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${EnvironmentName}'
+  OrderProcessingStateMachineArn:
+    Description: ARN of the OrderFlow Step Functions Saga state machine.
+    Value: !Ref OrderProcessingStateMachine
+  OrdersTableName:
+    Description: DynamoDB Orders table name.
+    Value: !Ref OrdersTable
+  InventoryTableName:
+    Description: DynamoDB Inventory table name.
+    Value: !Ref InventoryTable
+  PaymentsTableName:
+    Description: DynamoDB Payments table name.
+    Value: !Ref PaymentsTable
+  IdempotencyTableName:
+    Description: DynamoDB Idempotency table name.
+    Value: !Ref IdempotencyTable
+  GetProductsFunctionArn:
+    Description: ARN of the GET /products API Lambda function.
+    Value: !GetAtt GetProductsFunction.Arn
+  CreateOrderApiFunctionArn:
+    Description: ARN of the POST /orders API Lambda function.
+    Value: !GetAtt CreateOrderApiFunction.Arn
+  GetOrdersApiFunctionArn:
+    Description: ARN of the GET /orders API Lambda function.
+    Value: !GetAtt GetOrdersApiFunction.Arn

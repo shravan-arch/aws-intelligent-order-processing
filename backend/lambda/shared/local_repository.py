@@ -46,6 +46,7 @@ class InMemoryOrderRepository(OrderFlowRepository):
         self._lock = threading.RLock()
         self._orders = {}
         self._order_idempotency = {}
+        self._executions = {}
         self._inventory = (
             copy.deepcopy(initial_stock) if initial_stock is not None else _seed_catalog_stock()
         )
@@ -89,6 +90,35 @@ class InMemoryOrderRepository(OrderFlowRepository):
         with self._lock:
             order = self._orders.get(order_id)
             return copy.deepcopy(order) if order is not None else None
+
+    def list_orders(self, status=None, limit=50):
+        with self._lock:
+            orders = list(self._orders.values())
+            if status is not None:
+                orders = [o for o in orders if o.get("status") == status]
+            orders.sort(
+                key=lambda o: (o.get("createdAt", ""), o.get("orderId", "")),
+                reverse=True,
+            )
+            return copy.deepcopy(orders[:limit])
+
+    def save_execution_metadata(self, order_id, execution_arn):
+        with self._lock:
+            now = utc_now_iso()
+            record = {
+                "orderId": order_id,
+                "executionArn": execution_arn,
+                "updatedAt": now,
+            }
+            self._executions[order_id] = record
+            if order_id in self._orders:
+                self._orders[order_id]["executionArn"] = execution_arn
+            return copy.deepcopy(record)
+
+    def get_execution_metadata(self, order_id):
+        with self._lock:
+            record = self._executions.get(order_id)
+            return copy.deepcopy(record) if record is not None else None
 
     def update_order_status(self, order_id, status, details=None):
         with self._lock:
@@ -332,6 +362,11 @@ class SQLiteOrderRepository(OrderFlowRepository):
                     response_json TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS workflow_executions (
+                    order_id TEXT PRIMARY KEY,
+                    execution_arn TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
             now = utc_now_iso()
@@ -430,6 +465,56 @@ class SQLiteOrderRepository(OrderFlowRepository):
                 "SELECT * FROM orders WHERE order_id = ?", (order_id,)
             ).fetchone()
             return self._row_to_order(row)
+
+    def list_orders(self, status=None, limit=50):
+        with self._lock, self._connect() as conn:
+            if status is not None:
+                rows = conn.execute(
+                    "SELECT * FROM orders WHERE status = ? ORDER BY created_at DESC, order_id DESC LIMIT ?",
+                    (status, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM orders ORDER BY created_at DESC, order_id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            return [self._row_to_order(r) for r in rows]
+
+    def save_execution_metadata(self, order_id, execution_arn):
+        now = utc_now_iso()
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO workflow_executions (order_id, execution_arn, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(order_id) DO UPDATE SET
+                        execution_arn = excluded.execution_arn,
+                        updated_at = excluded.updated_at
+                    """,
+                    (order_id, execution_arn, now),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+        return {"orderId": order_id, "executionArn": execution_arn, "updatedAt": now}
+
+    def get_execution_metadata(self, order_id):
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT order_id, execution_arn, updated_at FROM workflow_executions WHERE order_id = ?",
+                (order_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            return {
+                "orderId": row["order_id"],
+                "executionArn": row["execution_arn"],
+                "updatedAt": row["updated_at"],
+            }
 
     def update_order_status(self, order_id, status, details=None):
         now = utc_now_iso()

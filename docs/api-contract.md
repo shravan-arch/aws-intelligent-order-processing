@@ -1,6 +1,6 @@
 # OrderFlow API & Data Contracts
 
-This document defines the canonical data contracts shared across the OrderFlow frontend, planned API Gateway endpoints, AWS Lambda handlers, persistence layer, and AWS Step Functions Saga workflow.
+This document defines the canonical data contracts and HTTP API specification shared across the OrderFlow frontend, API Gateway HTTP API, AWS Lambda handlers, persistence layer, and AWS Step Functions Saga workflow.
 
 ## 1. Canonical Order Schema
 
@@ -21,47 +21,119 @@ Catalog Definition: [catalog.json](schemas/catalog.json)
 
 ---
 
-## 2. AWS Lambda Contracts
+## 2. HTTP API Gateway Endpoints
 
-### 2.1 `validate_order` (`backend/lambda/validate_order.py`)
-Validates schema, rejects booleans/`NaN`/`Infinity`/empty identifiers/unknown SKUs, and computes `totalAmount` from catalog prices.
-- **Success**: `{ "status": "VALIDATED", "orderId", "customerId", "items", "totalAmount", "currency": "INR", "message" }`
-- **Failure**: `{ "status": "REJECTED", "reason", ... }`
+### 2.1 `GET /products` (`api_products.py`)
 
-### 2.2 `create_order` (`backend/lambda/create_order.py`)
-Persists validated order in `PROCESSING` status with SHA-256 request hash idempotency.
-- **New Order**: `{ "status": "CREATED", "orderId", "orderStatus": "PROCESSING", "totalAmount", "currency", "createdAt", "idempotentReplay": false, "storageBackend" }`
-- **Duplicate Replay**: `{ "status": "DUPLICATE_ORDER", "orderId", "orderStatus", "idempotentReplay": true, ... }`
-- **Payload Conflict**: `{ "status": "IDEMPOTENCY_CONFLICT", "orderId", "orderStatus", "reason" }`
+Returns the canonical product catalogue (`INR`) and persisted `availableStock`.
 
-### 2.3 `check_inventory` (`backend/lambda/check_inventory.py`)
-Aggregates duplicate `productId` entries. When `orderId` is provided, atomically reserves stock with idempotency; without `orderId`, performs a read-only availability check.
-- **Available / Reserved**: `{ "status": "AVAILABLE", "reservationStatus": "RESERVED" | "ALREADY_RESERVED", "orderId", "checkedItems", "idempotentReplay", "storageBackend" }`
-- **Insufficient Stock**: `{ "status": "OUT_OF_STOCK", "unavailableItems", "checkedItems" }`
-
-### 2.4 `release_inventory` (`backend/lambda/release_inventory.py`)
-Saga compensation handler that releases reserved stock at most once per `orderId`.
-- **Outcomes**: `"RELEASED"` | `"ALREADY_RELEASED"` | `"NO_RESERVATION"` | `"REJECTED"`, with `releasedItems` and `idempotentReplay`.
-
-### 2.5 `process_payment` (`backend/lambda/process_payment.py`)
-**Simulated payment authorization** (no real money or external payment gateway). Generates unique `TXN-<12HEX>` identifiers and persists idempotent transaction records.
-- **Success (`<= 100000 INR`)**: `{ "status": "PAYMENT_SUCCESS", "orderId", "amount", "currency", "transactionId", "simulated": true, "idempotentReplay", "createdAt" }`
-- **Rejected (`> 100000 INR` or invalid)**: `{ "status": "PAYMENT_REJECTED", "orderId", "amount", "currency", "transactionId", "simulated": true, "reason", "idempotentReplay" }`
-
-### 2.6 `update_order_status` (`backend/lambda/update_order_status.py`)
-Persists canonical order status updates (`COMPLETED`, `OUT_OF_STOCK`, `PAYMENT_REJECTED`, `REJECTED`, `FAILED`) and appends timestamped audit history entries.
-- **Success**: `{ "status": "UPDATED", "orderId", "orderStatus", "updatedAt", "storageBackend" }`
-- **Missing Order**: `{ "status": "NOT_FOUND", "orderId", "reason" }`
+**Response `200 OK`**:
+```json
+{
+  "currency": "INR",
+  "paymentTransactionLimit": 100000,
+  "products": [
+    {
+      "productId": "LAPTOP001",
+      "name": "Laptop",
+      "unitPrice": 65000,
+      "currency": "INR",
+      "availableStock": 10
+    }
+  ]
+}
+```
+**Errors**: `503 Service Unavailable` if inventory repository is unavailable.
 
 ---
 
-## 3. Planned REST API Contract (Phase 3 Target)
+### 2.2 `POST /orders` (`api_create_order.py`)
 
-These endpoints are defined for Phase 3 API Gateway + AWS deployment (not yet deployed):
+Validates the canonical payload, calculates authoritative `totalAmount` from catalog prices, checks order idempotency, and starts the Step Functions Saga workflow.
 
-| Method | Path | Purpose |
-| :--- | :--- | :--- |
-| `GET` | `/products` | List canonical product catalog & stock |
-| `POST` | `/orders` | Validate & start Step Functions Saga execution |
-| `GET` | `/orders` | List persisted orders |
-| `GET` | `/orders/{orderId}` | Retrieve order status, history, and payment transaction |
+**Request Body**:
+```json
+{
+  "orderId": "ORD-1043",
+  "customerId": "CUST-501",
+  "customerName": "Aarav Nair",
+  "items": [
+    { "productId": "LAPTOP001", "quantity": 1 },
+    { "productId": "MOUSE001", "quantity": 2 }
+  ]
+}
+```
+
+**Responses**:
+- **`202 Accepted`** (New Saga execution started):
+  ```json
+  {
+    "orderId": "ORD-1043",
+    "executionArn": "arn:aws:states:...:execution:...",
+    "status": "PROCESSING",
+    "workflowStatus": "RUNNING",
+    "totalAmount": 67400,
+    "currency": "INR",
+    "idempotentReplay": false
+  }
+  ```
+- **`200 OK`** (Idempotent replay for identical `orderId` + payload):
+  Includes `"idempotentReplay": true`, current `status`, `workflowStatus`, and `executionArn`.
+- **`400 Bad Request`**: Malformed JSON, non-object body, missing fields, empty IDs, unknown SKUs, invalid quantities, or invalid `totalAmount` (`bool`/`NaN`/`Infinity`/`<= 0`).
+- **`409 Conflict`**: Same `orderId` submitted with different order items/details.
+- **`502 Bad Gateway`**: Step Functions failed to start execution (safe error message; no stack traces or internal ARNs exposed).
+- **`503 Service Unavailable`**: Missing `STATE_MACHINE_ARN` or persistence service unavailable.
+
+---
+
+### 2.3 `GET /orders` (`api_get_orders.py`)
+
+Lists persisted orders sorted newest-first, omitting internal persistence fields (`requestHash`, `recordType`).
+
+**Query Parameters**:
+- `status` (optional): One of `PENDING`, `VALIDATED`, `PROCESSING`, `COMPLETED`, `REJECTED`, `OUT_OF_STOCK`, `PAYMENT_REJECTED`, `FAILED`.
+- `limit` (optional): Integer `1`–`100` (default `50`).
+
+**Response `200 OK`**:
+```json
+{
+  "orders": [
+    {
+      "orderId": "ORD-1043",
+      "customerId": "CUST-501",
+      "items": [{ "productId": "LAPTOP001", "quantity": 1 }],
+      "totalAmount": 65000,
+      "currency": "INR",
+      "status": "COMPLETED",
+      "workflowStatus": "SUCCEEDED",
+      "executionArn": "...",
+      "createdAt": "2026-12-14T09:00:00Z",
+      "updatedAt": "2026-12-14T09:00:01Z"
+    }
+  ],
+  "count": 1
+}
+```
+**Errors**: `400 Bad Request` on invalid `status` or `limit`; `503 Service Unavailable` on storage failure.
+
+---
+
+### 2.4 `GET /orders/{orderId}` (`api_get_orders.py`)
+
+Retrieves a single persisted order, its workflow status (from Step Functions `DescribeExecution` when available, or derived safely from order status), status history, and sanitized payment summary.
+
+**Responses**:
+- **`200 OK`**: `{ "order": { ... } }` (returns `status: "PENDING"` / `workflowStatus: "RUNNING"` if execution was started and `CreateOrder` has not yet committed).
+- **`400 Bad Request`**: Whitespace-only `orderId`.
+- **`404 Not Found`**: `{ "error": "Order not found", "orderId": "..." }`.
+
+---
+
+## 3. Internal Saga Lambda Contracts
+
+- **`validate_order`**: Validates payload & computes catalog `totalAmount`.
+- **`create_order`**: Persists order in `PROCESSING` status with SHA-256 `requestHash` idempotency (`CREATED`, `DUPLICATE_ORDER`, `IDEMPOTENCY_CONFLICT`).
+- **`check_inventory`**: Aggregates duplicate SKUs and atomically reserves stock when `orderId` is provided (`AVAILABLE`/`RESERVED` or `OUT_OF_STOCK`).
+- **`release_inventory`**: Idempotent Saga compensation releasing reserved stock at most once (`RELEASED`, `ALREADY_RELEASED`, `NO_RESERVATION`).
+- **`process_payment`**: **Simulated** payment authorization (`<= 100000 INR`) generating unique `TXN-<12HEX>` IDs with idempotent transaction persistence (`PAYMENT_SUCCESS` / `PAYMENT_REJECTED`, `simulated: true`).
+- **`update_order_status`**: Persists terminal/intermediate order status transitions and history entries (`UPDATED` / `NOT_FOUND`).

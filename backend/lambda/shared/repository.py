@@ -6,6 +6,7 @@ OrderFlowRepository interface so production DynamoDB access and local test
 adapters remain cleanly separated.
 """
 
+import base64
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 import hashlib
@@ -14,6 +15,10 @@ import json
 
 class RepositoryError(Exception):
     """Base exception for repository/persistence failures."""
+
+
+class InvalidPaginationTokenError(RepositoryError):
+    """Raised when a caller-supplied pagination token is malformed."""
 
 
 class RepositoryConfigurationError(RepositoryError):
@@ -56,6 +61,26 @@ def compute_request_hash(payload):
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
+def encode_pagination_token(payload):
+    """Encode a pagination cursor dict into an opaque URL-safe string."""
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii")
+
+
+def decode_pagination_token(token):
+    """Decode an opaque pagination token or raise InvalidPaginationTokenError."""
+    if not isinstance(token, str) or not token.strip():
+        raise InvalidPaginationTokenError("Invalid pagination token")
+    try:
+        raw = base64.urlsafe_b64decode(token.encode("ascii"))
+        parsed = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise InvalidPaginationTokenError("Malformed pagination token") from exc
+    if not isinstance(parsed, dict):
+        raise InvalidPaginationTokenError("Malformed pagination token")
+    return parsed
+
+
 class OrderFlowRepository(ABC):
     """Abstract persistence contract for Orders, Inventory, Payments, and Idempotency."""
 
@@ -76,6 +101,37 @@ class OrderFlowRepository(ABC):
     @abstractmethod
     def get_order(self, order_id):
         """Fetch an order record by orderId, or return None if not found."""
+
+    @abstractmethod
+    def list_orders(self, status=None, limit=50):
+        """List persisted order records, optionally filtered by status."""
+
+    def list_orders_page(self, status=None, limit=50, next_token=None):
+        """
+        Return a paginated slice of persisted orders: {'orders': [...], 'nextToken': str|None}.
+        """
+        if next_token is not None:
+            cursor = decode_pagination_token(next_token)
+            offset = cursor.get("offset", 0)
+            if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+                raise InvalidPaginationTokenError("Invalid pagination offset")
+        else:
+            offset = 0
+        all_items = self.list_orders(status=status, limit=offset + limit + 1)
+        page_items = all_items[offset : offset + limit]
+        has_more = len(all_items) > offset + limit
+        return {
+            "orders": page_items,
+            "nextToken": encode_pagination_token({"offset": offset + limit}) if has_more else None,
+        }
+
+    @abstractmethod
+    def save_execution_metadata(self, order_id, execution_arn):
+        """Persist workflow executionArn metadata associated with order_id."""
+
+    @abstractmethod
+    def get_execution_metadata(self, order_id):
+        """Return stored workflow execution metadata for order_id, or None."""
 
     @abstractmethod
     def update_order_status(self, order_id, status, details=None):

@@ -20,12 +20,15 @@ from shared.catalog import PRODUCT_CATALOG
 from shared.repository import (
     IdempotencyConflictError,
     InsufficientStockError,
+    InvalidPaginationTokenError,
     OrderFlowRepository,
     OrderNotFoundError,
     RepositoryConfigurationError,
     RepositoryError,
     TransientStorageError,
     compute_request_hash,
+    decode_pagination_token,
+    encode_pagination_token,
     utc_now_iso,
 )
 
@@ -263,6 +266,93 @@ class DynamoDBOrderRepository(OrderFlowRepository):
             self._orders_table,
             {"orderId": order_id, "recordType": "METADATA"},
         )
+
+    def list_orders(self, status=None, limit=50):
+        return self.list_orders_page(status=status, limit=limit)["orders"]
+
+    def list_orders_page(self, status=None, limit=50, next_token=None):
+        ClientError = _get_client_error_class()
+        exclusive_start_key = None
+        if next_token is not None:
+            cursor = decode_pagination_token(next_token)
+            if "ExclusiveStartKey" not in cursor or not isinstance(cursor["ExclusiveStartKey"], dict):
+                raise InvalidPaginationTokenError("Malformed DynamoDB pagination cursor")
+            exclusive_start_key = cursor["ExclusiveStartKey"]
+
+        try:
+            collected = []
+            last_evaluated_key = exclusive_start_key
+
+            if status is not None:
+                kwargs = {
+                    "IndexName": "StatusOrdersIndex",
+                    "KeyConditionExpression": "#st = :status",
+                    "ExpressionAttributeNames": {"#st": "status"},
+                    "ExpressionAttributeValues": {":status": status},
+                    "ScanIndexForward": False,
+                    "Limit": limit,
+                }
+                if last_evaluated_key:
+                    kwargs["ExclusiveStartKey"] = last_evaluated_key
+                resp = self._orders_table.query(**kwargs)
+                collected.extend(_from_dynamo(item) for item in resp.get("Items", []))
+                last_evaluated_key = resp.get("LastEvaluatedKey")
+            else:
+                while len(collected) < limit:
+                    kwargs = {
+                        "FilterExpression": "recordType = :rt",
+                        "ExpressionAttributeValues": {":rt": "METADATA"},
+                        "Limit": limit - len(collected),
+                    }
+                    if last_evaluated_key:
+                        kwargs["ExclusiveStartKey"] = last_evaluated_key
+                    resp = self._orders_table.scan(**kwargs)
+                    collected.extend(_from_dynamo(item) for item in resp.get("Items", []))
+                    last_evaluated_key = resp.get("LastEvaluatedKey")
+                    if not last_evaluated_key:
+                        break
+                collected.sort(
+                    key=lambda o: (o.get("createdAt", ""), o.get("orderId", "")),
+                    reverse=True,
+                )
+        except ClientError as exc:
+            raise self._map_client_error(exc) from exc
+
+        encoded_next = (
+            encode_pagination_token({"ExclusiveStartKey": _from_dynamo(last_evaluated_key)})
+            if last_evaluated_key
+            else None
+        )
+        return {"orders": collected[:limit], "nextToken": encoded_next}
+
+    def save_execution_metadata(self, order_id, execution_arn):
+        ClientError = _get_client_error_class()
+        now = utc_now_iso()
+        record = {
+            "idempotencyKey": f"EXEC#{order_id}",
+            "scope": "EXECUTION",
+            "orderId": order_id,
+            "executionArn": execution_arn,
+            "updatedAt": now,
+        }
+        try:
+            self._idempotency_table.put_item(Item=_to_dynamo(record))
+            return {"orderId": order_id, "executionArn": execution_arn, "updatedAt": now}
+        except ClientError as exc:
+            raise self._map_client_error(exc) from exc
+
+    def get_execution_metadata(self, order_id):
+        item = self._consistent_get_item(
+            self._idempotency_table,
+            {"idempotencyKey": f"EXEC#{order_id}", "scope": "EXECUTION"},
+        )
+        if not item:
+            return None
+        return {
+            "orderId": item.get("orderId", order_id),
+            "executionArn": item.get("executionArn"),
+            "updatedAt": item.get("updatedAt"),
+        }
 
     def update_order_status(self, order_id, status, details=None):
         ClientError = _get_client_error_class()
