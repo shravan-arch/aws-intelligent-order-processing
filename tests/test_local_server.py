@@ -124,6 +124,34 @@ class LocalServerIntegrationTests(unittest.TestCase):
         not_found_status, _, _ = _invoke_handler(self.handler_cls, "GET", "/unknown")
         self.assertEqual(not_found_status, 404)
 
+    def test_over_stock_order_reaches_backend_and_persists_out_of_stock(self):
+        post_status, _, post_body = _invoke_handler(
+            self.handler_cls,
+            "POST",
+            "/orders",
+            body={
+                "orderId": "ORD-HTTP-OOS",
+                "customerId": "CUST-HTTP-OOS",
+                "items": [{"productId": "MONITOR001", "quantity": 99}],
+            },
+        )
+        self.assertEqual(post_status, 202)
+        self.workflow.wait_for_execution(post_body["executionArn"], timeout=5.0)
+
+        get_status, _, get_body = _invoke_handler(
+            self.handler_cls, "GET", "/orders/ORD-HTTP-OOS"
+        )
+        self.assertEqual(get_status, 200)
+        order = get_body["order"]
+        self.assertEqual(order["status"], "OUT_OF_STOCK")
+        self.assertEqual(order["workflowStatus"], "FAILED")
+        self.assertIsNone(order.get("payment"))
+
+        _, _, products_after = _invoke_handler(self.handler_cls, "GET", "/products")
+        monitor = next(p for p in products_after["products"] if p["productId"] == "MONITOR001")
+        self.assertEqual(monitor["availableStock"], 5)
+        self.assertEqual(monitor["reservedStock"], 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { ApiError, createApiClient } from "../src/services/apiClient.js";
 import {
+  findStockWarnings,
   formatStatusLabel,
   getStatusBadgeClass,
   isOrderTerminal,
@@ -139,25 +140,47 @@ test("Order submission sends Idempotency-Key, supports replay, and validates sto
   assert.equal(replayed.idempotentReplay, true);
   assert.equal(replayed.status, "COMPLETED");
 
-  // Client-side validation guards stock limits and quantities before submission
+  // Client-side validation checks basic structure while letting over-stock orders reach the backend
   const catalog = [{ productId: "MONITOR001", name: "Monitor", unitPrice: 18000, availableStock: 2 }];
-  assert.match(
+  assert.equal(
     validateOrderDraft({
       orderId: "ORD-502",
       customerId: "CUST-1",
       items: [{ productId: "MONITOR001", quantity: 3 }],
       products: catalog,
     }),
-    /exceeds available stock/
+    null
   );
-  assert.equal(
-    validateOrderDraft({
-      orderId: "ORD-502",
-      customerId: "CUST-1",
+  const stockWarnings = findStockWarnings({
+    items: [{ productId: "MONITOR001", quantity: 3 }],
+    products: catalog,
+  });
+  assert.equal(stockWarnings.length, 1);
+  assert.match(stockWarnings[0], /exceeds displayed stock \(2\)/);
+  assert.deepEqual(
+    findStockWarnings({
       items: [{ productId: "MONITOR001", quantity: 2 }],
       products: catalog,
     }),
-    null
+    []
+  );
+  assert.match(
+    validateOrderDraft({
+      orderId: "ORD-502",
+      customerId: "   ",
+      items: [{ productId: "MONITOR001", quantity: 1 }],
+      products: catalog,
+    }),
+    /Customer ID is required/
+  );
+  assert.match(
+    validateOrderDraft({
+      orderId: "ORD-502",
+      customerId: "CUST-1",
+      items: [{ productId: "MONITOR001", quantity: 0 }],
+      products: catalog,
+    }),
+    /positive whole number/
   );
 });
 
@@ -298,7 +321,7 @@ test("Dashboard and analytics helpers compute real totals and handle empty state
   assert.equal(timeline.series[1].orders, 2);
 });
 
-test("UI status badges, terminal states, and updated inventory checks reflect backend outcomes", () => {
+test("UI status badges, terminal states, and backend over-stock rejection work cleanly", async () => {
   // COMPLETED, PROCESSING, PAYMENT_REJECTED, OUT_OF_STOCK, FAILED presentation
   assert.equal(formatStatusLabel("COMPLETED"), "Completed");
   assert.equal(getStatusBadgeClass("COMPLETED"), "completed");
@@ -315,19 +338,54 @@ test("UI status badges, terminal states, and updated inventory checks reflect ba
   assert.equal(formatStatusLabel("PAYMENT_REJECTED"), "Payment Rejected");
   assert.equal(formatStatusLabel("OUT_OF_STOCK"), "Out of Stock");
 
-  // Updated inventory after stock depletion blocks overselling in UI validation
+  // Depleted stock still passes frontend draft check with an informational warning and reaches backend POST /orders
   const depletedCatalog = [
     { productId: "MONITOR001", name: "Monitor", unitPrice: 18000, availableStock: 0 },
   ];
-  assert.match(
-    validateOrderDraft({
-      orderId: "ORD-OOS-UI",
-      customerId: "CUST-1",
-      items: [{ productId: "MONITOR001", quantity: 1 }],
-      products: depletedCatalog,
-    }),
-    /exceeds available stock \(0\)/
+  const oosDraft = {
+    orderId: "ORD-OOS-API",
+    customerId: "CUST-1",
+    items: [{ productId: "MONITOR001", quantity: 1 }],
+  };
+  assert.equal(
+    validateOrderDraft({ ...oosDraft, products: depletedCatalog }),
+    null
   );
+  assert.match(
+    findStockWarnings({ items: oosDraft.items, products: depletedCatalog })[0],
+    /exceeds displayed stock \(0\)/
+  );
+
+  const backendCalls = [];
+  const oosClient = createApiClient({
+    baseUrl: "http://127.0.0.1:8000",
+    fetchFn: async (url, opts) => {
+      backendCalls.push({ url, method: opts.method });
+      if (opts.method === "POST") {
+        return mockResponse(202, {
+          orderId: "ORD-OOS-API",
+          status: "PROCESSING",
+          workflowStatus: "RUNNING",
+          totalAmount: 18000,
+          currency: "INR",
+        });
+      }
+      return mockResponse(200, {
+        order: {
+          orderId: "ORD-OOS-API",
+          status: "OUT_OF_STOCK",
+          workflowStatus: "FAILED",
+          totalAmount: 18000,
+          currency: "INR",
+        },
+      });
+    },
+  });
+  const submitted = await oosClient.createOrder(oosDraft, { idempotencyKey: "oos-key-1" });
+  assert.equal(submitted.status, "PROCESSING");
+  const finalOrder = await oosClient.fetchOrderById("ORD-OOS-API");
+  assert.equal(finalOrder.status, "OUT_OF_STOCK");
+  assert.equal(backendCalls[0].url, "http://127.0.0.1:8000/orders");
 });
 
 test("API client injects Bearer token, invokes onUnauthorized on 401, and calls new Phase 6 endpoints", async () => {

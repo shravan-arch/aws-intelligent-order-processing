@@ -5,6 +5,7 @@ import {
   calculateOrderTotal,
 } from "../data/catalog";
 import {
+  findStockWarnings,
   formatStatusLabel,
   getStatusBadgeClass,
   validateOrderDraft,
@@ -57,6 +58,10 @@ export default function CreateOrderModal({
 
   const calculatedTotal = calculateOrderTotal(effectiveItems, availableCatalog);
   const exceedsLimit = calculatedTotal > PAYMENT_TRANSACTION_LIMIT;
+  const stockWarnings = findStockWarnings({
+    items: effectiveItems,
+    products: availableCatalog,
+  });
 
   function updateItem(index, field, value) {
     setSelectedItems(() => {
@@ -367,6 +372,12 @@ export default function CreateOrderModal({
                 ₹{calculatedTotal.toLocaleString("en-IN")}
               </strong>
             </div>
+
+            {stockWarnings.length > 0 && (
+              <div className="of-alert warning">
+                <span>{stockWarnings.join(" ")}</span>
+              </div>
+            )}
 
             {exceedsLimit && (
               <div className="of-alert warning">

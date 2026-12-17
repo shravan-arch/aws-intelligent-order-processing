@@ -121,7 +121,6 @@ export function validateOrderDraft({ orderId, customerName, customerId, items, p
     ? Object.fromEntries(productList.map((p) => [p.productId, p]))
     : null;
 
-  const aggregated = {};
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
     const sku = typeof item?.productId === "string" ? item.productId.trim() : "";
@@ -133,22 +132,39 @@ export function validateOrderDraft({ orderId, customerName, customerId, items, p
     if (!Number.isInteger(qty) || qty <= 0) {
       return `Item ${i + 1} quantity must be a positive whole number.`;
     }
-    aggregated[sku] = (aggregated[sku] ?? 0) + qty;
-  }
-
-  if (productMap) {
-    for (const [sku, requestedQty] of Object.entries(aggregated)) {
-      const product = productMap[sku];
-      if (
-        typeof product.availableStock === "number" &&
-        requestedQty > product.availableStock
-      ) {
-        return `Requested quantity (${requestedQty}) for ${product.name} exceeds available stock (${product.availableStock}).`;
-      }
-    }
   }
 
   return null;
+}
+
+export function findStockWarnings({ items, products }) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const productList = Array.isArray(products) && products.length > 0 ? products : null;
+  if (!productList) return [];
+  const productMap = Object.fromEntries(productList.map((p) => [p.productId, p]));
+
+  const aggregated = {};
+  for (const item of items) {
+    const sku = typeof item?.productId === "string" ? item.productId.trim() : "";
+    const qty = Number(item?.quantity);
+    if (!sku || !Number.isInteger(qty) || qty <= 0) continue;
+    aggregated[sku] = (aggregated[sku] ?? 0) + qty;
+  }
+
+  const warnings = [];
+  for (const [sku, requestedQty] of Object.entries(aggregated)) {
+    const product = productMap[sku];
+    if (
+      product &&
+      typeof product.availableStock === "number" &&
+      requestedQty > product.availableStock
+    ) {
+      warnings.push(
+        `Requested quantity (${requestedQty}) for ${product.name} exceeds displayed stock (${product.availableStock}). Backend workflow will reject with OUT_OF_STOCK unless inventory is replenished.`
+      );
+    }
+  }
+  return warnings;
 }
 
 export function summarizeOrderItems(items, products) {
